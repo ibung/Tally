@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/budgets/presentation/providers/budget_providers.dart';
+import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
 import 'package:tally/shared/models/budget_model.dart';
 import 'package:tally/shared/repositories/budget_repository.dart';
 
@@ -75,6 +76,8 @@ void main() {
       container = ProviderContainer(
         overrides: [
           budgetRepositoryProvider.overrideWithValue(fakeRepo),
+          // Desember 2026 = 31 hari
+          selectedDateForBudgetsProvider.overrideWith((ref) => DateTime(2026, 12, 10)),
         ],
       );
     });
@@ -87,16 +90,17 @@ void main() {
       final budgets = await container.read(budgetsProvider.future);
       expect(budgets, isEmpty);
 
-      final summary = container.read(dailyBudgetSummaryProvider);
+      final summary = container.read(budgetMonthSummaryProvider);
       expect(summary.totalLimit, 0);
       expect(summary.totalSpent, 0);
       expect(summary.remaining, 0);
     });
 
-    test('Creating a daily budget adds it to the list and updates summary', () async {
+    test('Creating a daily budget adds it to the list and updates monthly summary', () async {
       await container.read(budgetsProvider.notifier).createBudget(
             name: 'Makan',
             dailyLimit: 50000,
+            startDate: '2026-12-01',
           );
 
       final budgets = await container.read(budgetsProvider.future);
@@ -105,24 +109,27 @@ void main() {
       expect(budgets.first.dailyLimit, 50000);
       expect(budgets.first.isActive, true);
 
-      final summary = container.read(dailyBudgetSummaryProvider);
-      expect(summary.totalLimit, 50000);
+      // Harian x 31 hari di Desember
+      final summary = container.read(budgetMonthSummaryProvider);
+      expect(summary.totalLimit, 1550000);
       expect(summary.totalSpent, 0);
-      expect(summary.remaining, 50000);
+      expect(summary.remaining, 1550000);
     });
 
     test('Inactive budget is excluded from summary calculation', () async {
       await container.read(budgetsProvider.notifier).createBudget(
             name: 'Makan',
             dailyLimit: 50000,
+            startDate: '2026-12-01',
           );
       await container.read(budgetsProvider.notifier).createBudget(
             name: 'Kopi',
             dailyLimit: 25000,
+            startDate: '2026-12-01',
           );
 
       var budgets = await container.read(budgetsProvider.future);
-      expect(container.read(dailyBudgetSummaryProvider).totalLimit, 75000);
+      expect(container.read(budgetMonthSummaryProvider).totalLimit, 75000 * 31);
 
       // Deactivate Kopi
       final kopiId = budgets.firstWhere((b) => b.name == 'Kopi').id;
@@ -132,8 +139,8 @@ void main() {
       expect(budgets.firstWhere((b) => b.id == kopiId).isActive, false);
 
       // Only Makan is active
-      final summary = container.read(dailyBudgetSummaryProvider);
-      expect(summary.totalLimit, 50000);
+      final summary = container.read(budgetMonthSummaryProvider);
+      expect(summary.totalLimit, 50000 * 31);
     });
 
     test('Updating a daily budget modifies its name and limit', () async {
@@ -154,25 +161,100 @@ void main() {
       expect(updated.dailyLimit, 80000);
     });
 
-    test('Creating a weekly budget stores period and date range correctly', () async {
-      await container.read(budgetsProvider.notifier).createBudget(
-            name: 'Belanja Mingguan',
-            dailyLimit: 350000,
-            period: BudgetPeriod.weekly,
-            startDate: '2026-10-12',
-            endDate: '2026-10-18',
+    test('planForMonth: harian dihitung sejak tanggal mulai, bulanan dihitung sekali', () {
+      final now = DateTime(2026, 12, 1);
+      DailyBudgetModel make(BudgetPeriod period, String start, int limit) => DailyBudgetModel(
+            id: start,
+            name: 'x',
+            dailyLimit: limit,
+            startDate: start,
+            period: period,
+            createdAt: now,
+            updatedAt: now,
           );
+      final dec = DateTime(2026, 12, 15);
 
-      final budgets = await container.read(budgetsProvider.future);
-      final weeklyBudget = budgets.firstWhere((b) => b.name == 'Belanja Mingguan');
-      expect(weeklyBudget.period, BudgetPeriod.weekly);
-      expect(weeklyBudget.isWeekly, true);
-      expect(weeklyBudget.isDaily, false);
-      expect(weeklyBudget.isMonthly, false);
-      expect(weeklyBudget.startDate, '2026-10-12');
-      expect(weeklyBudget.endDate, '2026-10-18');
-      expect(weeklyBudget.dailyLimit, 350000);
-      expect(weeklyBudget.limit, 350000);
+      expect(make(BudgetPeriod.daily, '2026-11-03', 25000).planForMonth(dec), 25000 * 31);
+      expect(make(BudgetPeriod.daily, '2026-12-20', 25000).planForMonth(dec), 25000 * 12);
+      expect(make(BudgetPeriod.daily, '2027-01-05', 25000).planForMonth(dec), 0);
+      expect(make(BudgetPeriod.monthly, '2026-11-25', 1200000).planForMonth(dec), 1200000);
+      expect(make(BudgetPeriod.monthly, '2027-01-01', 1200000).planForMonth(dec), 0);
+      // Februari 2027 = 28 hari
+      expect(make(BudgetPeriod.daily, '2026-11-03', 10000).planForMonth(DateTime(2027, 2, 1)), 280000);
+    });
+
+    test('BudgetMonthSummary: kelebihan kuota ditutup dari Tabungan/Sisa', () {
+      final now = DateTime(2026, 12, 1);
+      final budgets = [
+        DailyBudgetModel(
+          id: 'makan',
+          name: 'Makan',
+          dailyLimit: 25000,
+          startDate: '2026-12-01',
+          createdAt: now,
+          updatedAt: now,
+          monthSpent: 800000, // rencana 775.000 -> lebih 25.000
+        ),
+        DailyBudgetModel(
+          id: 'kos',
+          name: 'Kos',
+          dailyLimit: 1200000,
+          startDate: '2026-12-01',
+          period: BudgetPeriod.monthly,
+          createdAt: now,
+          updatedAt: now,
+        ),
+        DailyBudgetModel(
+          id: 'off',
+          name: 'Nonaktif',
+          dailyLimit: 999000,
+          startDate: '2026-12-01',
+          isActive: false,
+          createdAt: now,
+          updatedAt: now,
+          monthSpent: 5000,
+        ),
+      ];
+
+      final summary = BudgetMonthSummary.from(budgets, DateTime(2026, 12, 10));
+      expect(summary.totalLimit, 1975000);
+      expect(summary.totalSpent, 800000);
+      expect(summary.remaining, 1175000);
+      expect(summary.deficitsCovered, 25000);
+      expect(summary.hasDeficitCovered, true);
+      expect(summary.pendingPlan, 1200000);
+    });
+
+    test('Perkiraan sisa akhir bulan = saldo - kuota belum terpakai (bulan berjalan saja)', () async {
+      final now = DateTime.now();
+      final repo = FakeBudgetRepository();
+      final c = ProviderContainer(overrides: [
+        budgetRepositoryProvider.overrideWithValue(repo),
+        totalActiveBalanceProvider.overrideWithValue(3000000),
+        selectedDateForBudgetsProvider.overrideWith((ref) => now),
+      ]);
+      addTearDown(c.dispose);
+
+      await c.read(budgetsProvider.notifier).createBudget(
+            name: 'Kos',
+            dailyLimit: 1200000,
+            period: BudgetPeriod.monthly,
+            startDate: DateFormatter.toLocalDate(DateTime(now.year, now.month, 1)),
+          );
+      await c.read(budgetsProvider.future);
+      expect(c.read(budgetMonthEndEstimateProvider), 1800000);
+
+      // Bulan lain: saldo saat ini tidak relevan
+      c.read(selectedDateForBudgetsProvider.notifier).state = DateTime(now.year, now.month - 1, 5);
+      await c.read(budgetsProvider.future);
+      expect(c.read(budgetMonthEndEstimateProvider), isNull);
+    });
+
+    test('Periode lama weekly/custom dibaca sebagai harian', () {
+      expect(BudgetPeriod.fromString('weekly'), BudgetPeriod.daily);
+      expect(BudgetPeriod.fromString('custom'), BudgetPeriod.daily);
+      expect(BudgetPeriod.fromString('monthly'), BudgetPeriod.monthly);
+      expect(BudgetPeriod.values, [BudgetPeriod.daily, BudgetPeriod.monthly]);
     });
 
     test('Creating a monthly budget stores period and date range correctly', () async {
@@ -188,7 +270,6 @@ void main() {
       final monthlyBudget = budgets.firstWhere((b) => b.name == 'Biaya Hidup Bulanan');
       expect(monthlyBudget.period, BudgetPeriod.monthly);
       expect(monthlyBudget.isMonthly, true);
-      expect(monthlyBudget.isWeekly, false);
       expect(monthlyBudget.isDaily, false);
       expect(monthlyBudget.startDate, '2026-10-01');
       expect(monthlyBudget.endDate, '2026-10-31');
@@ -206,37 +287,18 @@ void main() {
       final budgetId = (await container.read(budgetsProvider.future)).first.id;
       await container.read(budgetsProvider.notifier).updateBudget(
             id: budgetId,
-            name: 'Kopi Mingguan',
-            dailyLimit: 100000,
-            period: BudgetPeriod.weekly,
-            startDate: '2026-10-12',
-            endDate: '2026-10-18',
+            name: 'Kopi Bulanan',
+            dailyLimit: 400000,
+            period: BudgetPeriod.monthly,
+            startDate: '2026-10-01',
+            endDate: '2026-10-31',
           );
 
       final updated = (await container.read(budgetsProvider.future)).first;
-      expect(updated.name, 'Kopi Mingguan');
-      expect(updated.period, BudgetPeriod.weekly);
-      expect(updated.dailyLimit, 100000);
-      expect(updated.endDate, '2026-10-18');
-    });
-
-    test('Creating a custom (bebas) budget stores period and date range correctly', () async {
-      await container.read(budgetsProvider.notifier).createBudget(
-            name: 'Liburan Akhir Tahun',
-            dailyLimit: 5000000,
-            period: BudgetPeriod.custom,
-            startDate: '2026-12-20',
-            endDate: '2026-12-31',
-          );
-
-      final budgets = await container.read(budgetsProvider.future);
-      final customBudget = budgets.firstWhere((b) => b.name == 'Liburan Akhir Tahun');
-      expect(customBudget.period, BudgetPeriod.custom);
-      expect(customBudget.isCustom, true);
-      expect(customBudget.isDaily, false);
-      expect(customBudget.startDate, '2026-12-20');
-      expect(customBudget.endDate, '2026-12-31');
-      expect(customBudget.dailyLimit, 5000000);
+      expect(updated.name, 'Kopi Bulanan');
+      expect(updated.period, BudgetPeriod.monthly);
+      expect(updated.dailyLimit, 400000);
+      expect(updated.endDate, '2026-10-31');
     });
 
     test('calculateActiveCycle rolls monthly budget created in October to November correctly', () {
@@ -253,38 +315,6 @@ void main() {
 
       expect(cycle.startDate, DateTime(2026, 11, 1));
       expect(cycle.endDate, DateTime(2026, 11, 30));
-    });
-
-    test('calculateActiveCycle rolls weekly budget created on Monday forward every 7 days', () {
-      final weekStart = DateTime(2026, 10, 19);
-      final weekEnd = DateTime(2026, 10, 25);
-      final targetDate = DateTime(2026, 11, 2);
-
-      final cycle = DailyBudgetModel.calculateActiveCycle(
-        period: BudgetPeriod.weekly,
-        baseStartDate: weekStart,
-        baseEndDate: weekEnd,
-        targetDate: targetDate,
-      );
-
-      expect(cycle.startDate, DateTime(2026, 11, 2));
-      expect(cycle.endDate, DateTime(2026, 11, 8));
-    });
-
-    test('calculateActiveCycle rolls custom (bebas) budget forward by original duration', () {
-      final customStart = DateTime(2026, 10, 1);
-      final customEnd = DateTime(2026, 10, 10);
-      final targetDate = DateTime(2026, 11, 2);
-
-      final cycle = DailyBudgetModel.calculateActiveCycle(
-        period: BudgetPeriod.custom,
-        baseStartDate: customStart,
-        baseEndDate: customEnd,
-        targetDate: targetDate,
-      );
-
-      expect(cycle.startDate, DateTime(2026, 10, 31));
-      expect(cycle.endDate, DateTime(2026, 11, 9));
     });
 
     test('DailyBudgetModel.fromMap computes active cycle while preserving base dates', () {

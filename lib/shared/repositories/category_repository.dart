@@ -104,7 +104,7 @@ class CategoryRepository {
 
     final rows = await database.rawQuery('''
       SELECT 
-        COALESCE(c.id, 'uncategorized') as category_id,
+        COALESCE(c.id, '$kUncategorizedCategoryId') as category_id,
         COALESCE(c.name, 'Tanpa Kategori') as category_name,
         COALESCE(c.icon, 'other') as category_icon,
         COALESCE(c.color, '#0A0A0A') as category_color,

@@ -37,7 +37,6 @@ class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
   Future<void> refresh() async {
     final date = ref.read(selectedTransactionDateProvider);
     final localDate = DateFormatter.toLocalDate(date);
-    state = const AsyncValue.loading();
     state = await AsyncValue.guard(() => _fetchTransactions(localDate));
   }
 

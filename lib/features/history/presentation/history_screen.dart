@@ -59,6 +59,12 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
     });
   }
 
+  void _clearCategoryFilter() {
+    ref.read(historyFilterProvider.notifier).update((state) {
+      return state.copyWith(clearCategory: true);
+    });
+  }
+
   void _clearDateFilter() {
     ref.read(historyFilterProvider.notifier).update((state) {
       return state.copyWith(clearStartDate: true, clearEndDate: true);
@@ -147,6 +153,14 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     final filter = ref.watch(historyFilterProvider);
+    // Filter bisa diganti dari layar lain (mis. "Lihat semua" di Kategori):
+    // samakan isi kolom pencarian dengan state filter.
+    ref.listen(historyFilterProvider, (_, next) {
+      final query = next.searchQuery ?? '';
+      if (_searchController.text.trim() != query) {
+        _searchController.text = query;
+      }
+    });
     final transactionsAsync = ref.watch(historyTransactionsProvider);
     final summary = ref.watch(historySummaryProvider);
     final walletsAsync = ref.watch(walletsProvider);
@@ -314,6 +328,15 @@ class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                       ? 'Dari ${DateFormatter.formatDate(filter.startDate!)}'
                                       : 'Sampai ${DateFormatter.formatDate(filter.endDate!)}',
                               onRemove: _clearDateFilter,
+                            ),
+                          ],
+
+                          // Active Category Chip
+                          if (filter.categoryId != null) ...[
+                            const SizedBox(width: 8),
+                            _RemovableChip(
+                              label: filter.categoryName ?? 'Kategori',
+                              onRemove: _clearCategoryFilter,
                             ),
                           ],
 

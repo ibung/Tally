@@ -1,8 +1,6 @@
 enum BudgetPeriod {
   daily('daily', 'Harian', '/ hari'),
-  weekly('weekly', 'Mingguan', '/ minggu'),
-  monthly('monthly', 'Bulanan', '/ bulan'),
-  custom('custom', 'Bebas', '');
+  monthly('monthly', 'Bulanan', '/ bulan');
 
   final String value;
   final String label;
@@ -10,10 +8,10 @@ enum BudgetPeriod {
 
   const BudgetPeriod(this.value, this.label, this.rateLabel);
 
+  /// Periode lama 'weekly' & 'custom' sudah dikonversi menjadi harian oleh
+  /// DatabaseHelper saat database dibuka, jadi selain bulanan dibaca sebagai harian.
   static BudgetPeriod fromString(String? val) {
-    if (val == 'weekly' || val == 'mingguan') return BudgetPeriod.weekly;
     if (val == 'monthly' || val == 'bulanan') return BudgetPeriod.monthly;
-    if (val == 'custom' || val == 'bebas') return BudgetPeriod.custom;
     return BudgetPeriod.daily;
   }
 }
@@ -34,6 +32,9 @@ class DailyBudgetModel {
   // Joined / calculated fields (penggunaan pada periode/tanggal lokal tertentu)
   final int spent;
 
+  /// Total pengeluaran kuota ini selama bulan kalender dari tanggal acuan.
+  final int monthSpent;
+
   const DailyBudgetModel({
     required this.id,
     required this.name,
@@ -47,6 +48,7 @@ class DailyBudgetModel {
     required this.createdAt,
     required this.updatedAt,
     this.spent = 0,
+    this.monthSpent = 0,
   });
 
   int get limit => dailyLimit;
@@ -55,9 +57,28 @@ class DailyBudgetModel {
   bool get isOverBudget => spent > dailyLimit;
 
   bool get isDaily => period == BudgetPeriod.daily;
-  bool get isWeekly => period == BudgetPeriod.weekly;
   bool get isMonthly => period == BudgetPeriod.monthly;
-  bool get isCustom => period == BudgetPeriod.custom;
+
+  /// Rencana kuota untuk bulan kalender [month] (tanggal 1 s/d akhir bulan).
+  /// - Harian: limit x jumlah hari aktif di bulan tsb (dihitung sejak tanggal mulai kuota).
+  /// - Bulanan: limit x 1.
+  /// Kuota yang mulai setelah bulan tsb berakhir bernilai 0.
+  int planForMonth(DateTime month) {
+    final monthStart = DateTime(month.year, month.month, 1);
+    final monthEnd = DateTime(month.year, month.month + 1, 0);
+    final base = DateTime.tryParse(baseStartDate ?? startDate);
+    final start = base == null ? monthStart : DateTime(base.year, base.month, base.day);
+    if (start.isAfter(monthEnd)) return 0;
+
+    switch (period) {
+      case BudgetPeriod.monthly:
+        return dailyLimit;
+      case BudgetPeriod.daily:
+        final from = start.isAfter(monthStart) ? start : monthStart;
+        final days = monthEnd.day - from.day + 1;
+        return dailyLimit * days;
+    }
+  }
 
   DailyBudgetModel copyWith({
     String? id,
@@ -72,6 +93,7 @@ class DailyBudgetModel {
     DateTime? createdAt,
     DateTime? updatedAt,
     int? spent,
+    int? monthSpent,
   }) {
     return DailyBudgetModel(
       id: id ?? this.id,
@@ -86,14 +108,13 @@ class DailyBudgetModel {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       spent: spent ?? this.spent,
+      monthSpent: monthSpent ?? this.monthSpent,
     );
   }
 
   /// Menghitung siklus aktif kuota untuk tanggal target tertentu (targetDate).
   /// - Harian: siklus per hari targetDate.
-  /// - Mingguan: berulang setiap 7 hari dari baseStartDate.
   /// - Bulanan: berulang setiap bulan (tanggal 1 s/d akhir bulan, atau tanggal gajian).
-  /// - Bebas: berulang setiap periode durasi hari awal yang dipilih pengguna.
   static ({DateTime startDate, DateTime? endDate}) calculateActiveCycle({
     required BudgetPeriod period,
     required DateTime baseStartDate,
@@ -102,23 +123,10 @@ class DailyBudgetModel {
   }) {
     final target = DateTime(targetDate.year, targetDate.month, targetDate.day);
     final baseStart = DateTime(baseStartDate.year, baseStartDate.month, baseStartDate.day);
-    final baseEnd = baseEndDate != null
-        ? DateTime(baseEndDate.year, baseEndDate.month, baseEndDate.day)
-        : null;
 
     switch (period) {
       case BudgetPeriod.daily:
         return (startDate: target, endDate: null);
-
-      case BudgetPeriod.weekly:
-        if (target.isBefore(baseStart)) {
-          return (startDate: baseStart, endDate: baseStart.add(const Duration(days: 6)));
-        }
-        final diffDays = target.difference(baseStart).inDays;
-        final cycleIndex = diffDays ~/ 7;
-        final cycleStart = baseStart.add(Duration(days: cycleIndex * 7));
-        final cycleEnd = cycleStart.add(const Duration(days: 6));
-        return (startDate: cycleStart, endDate: cycleEnd);
 
       case BudgetPeriod.monthly:
         if (baseStart.day == 1) {
@@ -143,23 +151,6 @@ class DailyBudgetModel {
             return (startDate: cycleStart, endDate: cycleEnd);
           }
         }
-
-      case BudgetPeriod.custom:
-        if (baseEnd == null || baseEnd.isBefore(baseStart)) {
-          return (startDate: baseStart, endDate: baseEnd);
-        }
-        final durationDays = baseEnd.difference(baseStart).inDays + 1;
-        if (durationDays <= 1) {
-          return (startDate: target, endDate: target);
-        }
-        if (target.isBefore(baseStart)) {
-          return (startDate: baseStart, endDate: baseEnd);
-        }
-        final diffDays = target.difference(baseStart).inDays;
-        final cycleIndex = diffDays ~/ durationDays;
-        final cycleStart = baseStart.add(Duration(days: cycleIndex * durationDays));
-        final cycleEnd = cycleStart.add(Duration(days: durationDays - 1));
-        return (startDate: cycleStart, endDate: cycleEnd);
     }
   }
 

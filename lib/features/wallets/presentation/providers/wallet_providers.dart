@@ -25,7 +25,6 @@ class WalletsNotifier extends AsyncNotifier<List<WalletModel>> {
   }
 
   Future<void> refresh() async {
-    state = const AsyncValue.loading();
     state = await AsyncValue.guard(() => _fetchWallets());
   }
 

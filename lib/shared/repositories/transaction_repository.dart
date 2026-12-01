@@ -1,3 +1,4 @@
+import 'package:tally/shared/models/category_model.dart';
 import 'package:tally/core/database/database_helper.dart';
 import 'package:tally/shared/models/transaction_model.dart';
 
@@ -31,6 +32,7 @@ class TransactionRepository {
     String? startDate, // YYYY-MM-DD
     String? endDate, // YYYY-MM-DD
     String? searchQuery,
+    String? categoryId, // kUncategorizedCategoryId = transaksi tanpa kategori
     int limit = 100,
     int offset = 0,
   }) async {
@@ -60,6 +62,12 @@ class TransactionRepository {
     if (endDate != null) {
       conditions.add('t.local_date <= ?');
       args.add(endDate);
+    }
+    if (categoryId == kUncategorizedCategoryId) {
+      conditions.add('t.category_id IS NULL');
+    } else if (categoryId != null) {
+      conditions.add('t.category_id = ?');
+      args.add(categoryId);
     }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
       conditions.add('(t.note LIKE ? OR c.name LIKE ? OR w.name LIKE ?)');
@@ -148,29 +156,19 @@ class TransactionRepository {
   Future<int> getHistoricalEndBalance(String localDate) async {
     final database = await _db.database;
 
-    // Total saldo awal semua wallet aktif
-    final walletRes = await database.rawQuery(
-      'SELECT COALESCE(SUM(opening_balance), 0) as total_opening FROM wallets WHERE is_archived = 0',
-    );
-    final totalOpening = (walletRes.first['total_opening'] as num?)?.toInt() ?? 0;
-
-    // Pemasukan sampai tanggal tersebut untuk wallet aktif
-    final incomeRes = await database.rawQuery('''
-      SELECT COALESCE(SUM(t.amount), 0) as total 
+    final res = await database.rawQuery('''
+      SELECT
+        (SELECT COALESCE(SUM(opening_balance), 0) FROM wallets WHERE is_archived = 0) AS opening,
+        COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount END), 0) AS income,
+        COALESCE(SUM(CASE WHEN t.type = 'expense' THEN t.amount END), 0) AS expense
       FROM transactions t
       INNER JOIN wallets w ON t.wallet_id = w.id
-      WHERE w.is_archived = 0 AND t.type = 'income' AND t.local_date <= ?
+      WHERE w.is_archived = 0 AND t.local_date <= ?
     ''', [localDate]);
-    final totalIncome = (incomeRes.first['total'] as num?)?.toInt() ?? 0;
-
-    // Pengeluaran sampai tanggal tersebut untuk wallet aktif
-    final expenseRes = await database.rawQuery('''
-      SELECT COALESCE(SUM(t.amount), 0) as total 
-      FROM transactions t
-      INNER JOIN wallets w ON t.wallet_id = w.id
-      WHERE w.is_archived = 0 AND t.type = 'expense' AND t.local_date <= ?
-    ''', [localDate]);
-    final totalExpense = (expenseRes.first['total'] as num?)?.toInt() ?? 0;
+    final row = res.first;
+    final totalOpening = (row['opening'] as num).toInt();
+    final totalIncome = (row['income'] as num).toInt();
+    final totalExpense = (row['expense'] as num).toInt();
 
     // Catatan: Transfer tidak mengubah total saldo seluruh wallet (PRD Bab 7)
     return totalOpening + totalIncome - totalExpense;

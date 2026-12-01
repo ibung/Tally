@@ -10,7 +10,7 @@ class DatabaseHelper {
   static const _uuid = Uuid();
 
   static const _dbName = 'tally.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 3;
 
   Future<Database> get database async {
     _database ??= await _initDatabase();
@@ -115,6 +115,8 @@ class DatabaseHelper {
             }
           }
         }
+        // Cadangan dari versi lama bisa membawa kuota mingguan/bebas
+        await _convertLegacyBudgetPeriods(txn);
 
         // 4. Transactions
         final remoteTransactions = await externalDb.query('transactions');
@@ -165,8 +167,43 @@ class DatabaseHelper {
         if (!hasPeriod) {
           await db.execute("ALTER TABLE daily_budgets ADD COLUMN period TEXT NOT NULL DEFAULT 'daily'");
         }
+
+        await _convertLegacyBudgetPeriods(db);
       },
     );
+  }
+
+  /// Periode kuota 'weekly' & 'custom' (Bebas) sudah dihapus dari aplikasi.
+  /// Kuota lama dikonversi menjadi harian: limit dibagi durasi siklus (mingguan 7 hari,
+  /// bebas = rentang tanggalnya), dibulatkan ke atas per Rp 1.000.
+  static Future<void> _convertLegacyBudgetPeriods(DatabaseExecutor db) async {
+    final rows = await db.query(
+      'daily_budgets',
+      columns: ['id', 'daily_limit', 'start_date', 'end_date', 'period'],
+      where: "period IN ('weekly', 'custom')",
+    );
+    if (rows.isEmpty) return;
+
+    final now = DateTime.now().toIso8601String();
+    for (final row in rows) {
+      var days = 7;
+      if (row['period'] == 'custom') {
+        final start = DateTime.tryParse(row['start_date']?.toString() ?? '');
+        final end = DateTime.tryParse(row['end_date']?.toString() ?? '');
+        days = (start != null && end != null && !end.isBefore(start))
+            ? end.difference(start).inDays + 1
+            : 1;
+      }
+      final limit = (row['daily_limit'] as num?)?.toInt() ?? 0;
+      final perDay = limit <= 0 ? 0 : ((limit + days * 1000 - 1) ~/ (days * 1000)) * 1000;
+
+      await db.update(
+        'daily_budgets',
+        {'period': 'daily', 'daily_limit': perDay, 'end_date': null, 'updated_at': now},
+        where: 'id = ?',
+        whereArgs: [row['id']],
+      );
+    }
   }
 
   Future<void> _onCreate(Database db, int version) async {
@@ -239,12 +276,25 @@ class DatabaseHelper {
     ''');
 
     // Indexing for rapid queries
-    await db.execute('CREATE INDEX idx_tx_local_date ON transactions(local_date)');
-    await db.execute('CREATE INDEX idx_tx_wallet_id ON transactions(wallet_id)');
-    await db.execute('CREATE INDEX idx_tx_budget_id ON transactions(budget_id)');
+    await _createIndexes(db);
 
     // Seed default categories and default wallet
     await _seedDefaultData(db);
+  }
+
+  Future<void> _createIndexes(Database db) async {
+    const indexes = {
+      'idx_tx_local_date': 'local_date',
+      'idx_tx_wallet_id': 'wallet_id',
+      'idx_tx_budget_id': 'budget_id',
+      'idx_tx_occurred_at': 'occurred_at',
+      'idx_tx_category_id': 'category_id',
+      'idx_tx_source_wallet_id': 'source_wallet_id',
+      'idx_tx_destination_wallet_id': 'destination_wallet_id',
+    };
+    for (final e in indexes.entries) {
+      await db.execute('CREATE INDEX IF NOT EXISTS ${e.key} ON transactions(${e.value})');
+    }
   }
 
   Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
@@ -258,6 +308,10 @@ class DatabaseHelper {
 
       // Buat ulang tabel dengan skema baru dan seed data
       await _onCreate(db, newVersion);
+      return;
+    }
+    if (oldVersion < 3) {
+      await _createIndexes(db);
     }
   }
 

@@ -4,6 +4,7 @@ import 'package:tally/core/theme/app_theme.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/categories/presentation/helpers/category_icon_helper.dart';
 import 'package:tally/features/categories/presentation/helpers/chart_palette.dart';
+import 'package:tally/features/categories/presentation/widgets/category_transactions_dropdown.dart';
 import 'package:tally/shared/models/category_model.dart';
 
 class CategoryPieChart extends StatefulWidget {
@@ -297,91 +298,114 @@ class _CategoryPieChartState extends State<CategoryPieChart> {
                     width: isSelected ? 1.5 : 1.0,
                   ),
                 ),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Color bar indicator
-                    Container(
-                      width: 4,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: color,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-
-                    // Icon Container
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: color.withValues(alpha: 0.12),
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Icon(
-                        CategoryIconHelper.getIcon(item.categoryIcon),
-                        size: 18,
-                        color: color,
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-
-                    // Name & Transaction Count
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            item.categoryName,
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.bold,
-                              color: AppTheme.textPrimary(context),
-                            ),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${item.transactionCount} transaksi',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: AppTheme.textSecondary(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    // Amount & Percentage Pill
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
+                    Row(
                       children: [
-                        Text(
-                          CurrencyFormatter.format(item.totalAmount),
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                            color: AppTheme.textPrimary(context),
+                        // Color bar indicator
+                        Container(
+                          width: 4,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: color,
+                            borderRadius: BorderRadius.circular(2),
                           ),
                         ),
-                        const SizedBox(height: 3),
+                        const SizedBox(width: 10),
+
+                        // Icon Container
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                          width: 36,
+                          height: 36,
                           decoration: BoxDecoration(
-                            color: color.withValues(alpha: 0.15),
-                            borderRadius: BorderRadius.circular(4),
+                            color: color.withValues(alpha: 0.12),
+                            borderRadius: BorderRadius.circular(10),
                           ),
-                          child: Text(
-                            '${(item.percentage * 100).toStringAsFixed(1)}%',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: color,
+                          child: Icon(
+                            CategoryIconHelper.getIcon(item.categoryIcon),
+                            size: 18,
+                            color: color,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+
+                        // Name & Transaction Count
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                item.categoryName,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.bold,
+                                  color: AppTheme.textPrimary(context),
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${item.transactionCount} transaksi',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: AppTheme.textSecondary(context),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+
+                        // Amount & Percentage Pill
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Text(
+                              CurrencyFormatter.format(item.totalAmount),
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.textPrimary(context),
+                              ),
                             ),
+                            const SizedBox(height: 3),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: color.withValues(alpha: 0.15),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                              child: Text(
+                                '${(item.percentage * 100).toStringAsFixed(1)}%',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  color: color,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(width: 6),
+                        AnimatedRotation(
+                          turns: isSelected ? 0.5 : 0,
+                          duration: const Duration(milliseconds: 200),
+                          child: Icon(
+                            Icons.expand_more_rounded,
+                            size: 18,
+                            color: AppTheme.textSecondary(context),
                           ),
                         ),
                       ],
+                    ),
+                    // Dropdown rincian transaksi kategori terpilih
+                    AnimatedSize(
+                      duration: const Duration(milliseconds: 200),
+                      alignment: Alignment.topCenter,
+                      child: isSelected
+                          ? CategoryTransactionsDropdown(item: item)
+                          : const SizedBox(width: double.infinity),
                     ),
                   ],
                 ),
@@ -416,7 +440,9 @@ class _PieChartPainter extends CustomPainter {
     const baseStrokeWidth = 26.0;
 
     var startAngle = -math.pi / 2;
-    final gap = items.length > 1 ? 0.04 : 0.0;
+    // Celah antar segmen. Ujung segmen datar (butt): ujung bulat menjorok
+    // setengah tebal stroke ke segmen sebelahnya sehingga tampak bertumpuk.
+    final gap = items.length > 1 ? 0.035 : 0.0;
 
     for (var i = 0; i < items.length; i++) {
       final item = items[i];
@@ -432,7 +458,7 @@ class _PieChartPainter extends CustomPainter {
         final paint = Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = strokeWidth
-          ..strokeCap = StrokeCap.round
+          ..strokeCap = StrokeCap.butt
           ..color = color;
 
         canvas.drawArc(

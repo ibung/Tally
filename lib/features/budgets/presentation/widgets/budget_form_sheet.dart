@@ -41,25 +41,11 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
     'Belanja Harian',
   ];
 
-  static const _weeklySuggestions = [
-    'Belanja Mingguan',
-    'Uang Jajan Minggu Ini',
-    'Makan & Hangout',
-    'Bensin Mingguan',
-  ];
-
   static const _monthlySuggestions = [
     'Biaya Hidup Bulanan',
     'Belanja Bulanan',
     'Kuota Bulanan',
     'Tagihan & Langganan',
-  ];
-
-  static const _customSuggestions = [
-    'Liburan',
-    'Renovasi Rumah',
-    'Event Khusus',
-    'Proyek Singkat',
   ];
 
   @override
@@ -80,12 +66,8 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
       _startDate = DateTime.tryParse(budget.startDate) ?? now;
       if (budget.endDate != null) {
         _endDate = DateTime.tryParse(budget.endDate!);
-      } else if (_selectedPeriod == BudgetPeriod.weekly) {
-        _endDate = _startDate.add(const Duration(days: 6));
       } else if (_selectedPeriod == BudgetPeriod.monthly) {
         _endDate = DateTime(_startDate.year, _startDate.month + 1, 0);
-      } else if (_selectedPeriod == BudgetPeriod.custom) {
-        _endDate = _startDate.add(const Duration(days: 30));
       }
     } else {
       _startDate = now;
@@ -106,15 +88,9 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
 
     if (period == BudgetPeriod.daily) {
       _endDate = null;
-    } else if (period == BudgetPeriod.weekly) {
-      // Otomatis 7 hari (startDate s/d startDate + 6 hari)
-      _endDate = _startDate.add(const Duration(days: 6));
     } else if (period == BudgetPeriod.monthly) {
       // Otomatis sampai akhir bulan berjalan
       _endDate = DateTime(_startDate.year, _startDate.month + 1, 0);
-    } else if (period == BudgetPeriod.custom) {
-      // Bebas: default fleksibel (misal 30 hari atau bebas diatur pengguna)
-      _endDate = _startDate.add(const Duration(days: 30));
     }
   }
 
@@ -151,14 +127,8 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
       setState(() {
         _startDate = picked;
         // Otomatis sesuaikan endDate sesuai periode
-        if (_selectedPeriod == BudgetPeriod.weekly) {
-          _endDate = _startDate.add(const Duration(days: 6));
-        } else if (_selectedPeriod == BudgetPeriod.monthly) {
+        if (_selectedPeriod == BudgetPeriod.monthly) {
           _endDate = DateTime(_startDate.year, _startDate.month + 1, 0);
-        } else if (_selectedPeriod == BudgetPeriod.custom) {
-          if (_endDate != null && _endDate!.isBefore(_startDate)) {
-            _endDate = _startDate;
-          }
         }
       });
     }
@@ -213,12 +183,8 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
 
   List<String> get _currentSuggestions {
     switch (_selectedPeriod) {
-      case BudgetPeriod.weekly:
-        return _weeklySuggestions;
       case BudgetPeriod.monthly:
         return _monthlySuggestions;
-      case BudgetPeriod.custom:
-        return _customSuggestions;
       case BudgetPeriod.daily:
         return _dailySuggestions;
     }
@@ -226,12 +192,8 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
 
   String get _limitLabel {
     switch (_selectedPeriod) {
-      case BudgetPeriod.weekly:
-        return 'Batas Maksimal Mingguan (Rp)';
       case BudgetPeriod.monthly:
         return 'Batas Maksimal Bulanan (Rp)';
-      case BudgetPeriod.custom:
-        return 'Batas Maksimal Kuota (Rp)';
       case BudgetPeriod.daily:
         return 'Batas Maksimal per Hari (Rp)';
     }
@@ -239,12 +201,8 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
 
   String get _periodInfoText {
     switch (_selectedPeriod) {
-      case BudgetPeriod.weekly:
-        return 'Kuota ini melacak pengeluaran selama 1 minggu (7 hari) atau sesuai rentang tanggal yang dipilih.';
       case BudgetPeriod.monthly:
         return 'Kuota ini melacak pengeluaran dari bulan realtime atau rentang tanggal yang dipilih.';
-      case BudgetPeriod.custom:
-        return 'Kuota bebas melacak pengeluaran dalam rentang tanggal fleksibel yang Anda tentukan sendiri.';
       case BudgetPeriod.daily:
         return 'Kuota ini dihitung per hari tanpa rollover. Penggunaan akan otomatis direset setiap hari.';
     }
@@ -297,7 +255,7 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
     final topPadding = MediaQuery.of(context).padding.top;
     final bottomInset = MediaQuery.of(context).viewInsets.bottom;
 
-    // Batasi tinggi sheet agar mingguan & bulanan konsisten dengan harian (tidak mencot ke atas layar)
+    // Batasi tinggi sheet agar bulanan konsisten dengan harian (tidak mencot ke atas layar)
     final maxSheetHeight = screenHeight * 0.70;
     final calculatedMaxHeight = bottomInset > 0
         ? (screenHeight - topPadding - 16)
@@ -351,7 +309,7 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
               ),
               const SizedBox(height: 18),
 
-              // Pilihan Periode Kuota (Harian, Mingguan, Bulanan)
+              // Pilihan Periode Kuota (Harian, Bulanan)
               Text(
                 'Periode Kuota',
                 style: TextStyle(
@@ -429,11 +387,7 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
                 decoration: InputDecoration(
                   hintText: _selectedPeriod == BudgetPeriod.monthly
                       ? 'Contoh: Biaya Hidup Bulanan, Kuota Belanja'
-                      : _selectedPeriod == BudgetPeriod.weekly
-                          ? 'Contoh: Belanja Mingguan, Uang Jajan'
-                          : _selectedPeriod == BudgetPeriod.custom
-                              ? 'Contoh: Liburan, Renovasi, Event'
-                              : 'Contoh: Makan Siang, Kopi, Jajan',
+                      : 'Contoh: Makan Siang, Kopi, Jajan',
                 ),
                 validator: (val) {
                   if (val == null || val.trim().isEmpty) {
@@ -473,7 +427,7 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
               ),
               const SizedBox(height: 18),
 
-              // Pilihan Tanggal & Sampai Tanggal (untuk Mingguan & Bulanan)
+              // Pilihan Tanggal & Sampai Tanggal (untuk Bulanan)
               if (_selectedPeriod != BudgetPeriod.daily) ...[
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -487,11 +441,7 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
                       ),
                     ),
                     Text(
-                      _selectedPeriod == BudgetPeriod.weekly
-                          ? 'Otomatis 7 Hari'
-                          : _selectedPeriod == BudgetPeriod.monthly
-                              ? 'Realtime Bulan'
-                              : 'Bebas Pilih Rentang',
+                      'Realtime Bulan',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,
@@ -611,11 +561,7 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  _selectedPeriod == BudgetPeriod.weekly
-                      ? 'Sampai tanggal diisi otomatis 7 hari, tetap bisa Anda sesuaikan jika ingin cut-off berbeda.'
-                      : _selectedPeriod == BudgetPeriod.monthly
-                          ? 'Secara realtime melacak bulan berjalan, atau sesuaikan tanggal bila siklus gajian berbeda.'
-                          : 'Pilih rentang tanggal bebas untuk kebutuhan atau acara khusus Anda.',
+                  'Secara realtime melacak bulan berjalan, atau sesuaikan tanggal bila siklus gajian berbeda.',
                   style: TextStyle(
                     fontSize: 11,
                     color: AppTheme.textSecondary(context),
@@ -642,11 +588,7 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
                 decoration: InputDecoration(
                   hintText: _selectedPeriod == BudgetPeriod.monthly
                       ? 'Rp 2.500.000'
-                      : _selectedPeriod == BudgetPeriod.weekly
-                          ? 'Rp 500.000'
-                          : _selectedPeriod == BudgetPeriod.custom
-                              ? 'Rp 1.000.000'
-                              : 'Rp 50.000',
+                      : 'Rp 50.000',
                 ),
                 validator: (val) {
                   final amount = CurrencyFormatter.parseInt(val ?? '');

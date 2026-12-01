@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/shared/models/category_model.dart';
+import 'package:tally/shared/models/transaction_model.dart';
 import 'package:tally/shared/repositories/category_repository.dart';
 import 'package:tally/core/services/drive_sync_service.dart';
 import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
@@ -113,11 +114,34 @@ final incomeCategoriesProvider = Provider<List<CategoryModel>>((ref) {
 
 enum CategoryChartPeriod {
   thisMonth('Bulan Ini'),
+  lastMonth('Bulan Lalu'),
   last30Days('30 Hari'),
   allTime('Semua');
 
   final String label;
   const CategoryChartPeriod(this.label);
+
+  /// Rentang tanggal lokal (inklusif) relatif terhadap [now]. Null = tanpa batas.
+  ({DateTime? start, DateTime? end}) range(DateTime now) {
+    final today = DateTime(now.year, now.month, now.day);
+    switch (this) {
+      case CategoryChartPeriod.thisMonth:
+        return (
+          start: DateTime(now.year, now.month, 1),
+          end: DateTime(now.year, now.month + 1, 0),
+        );
+      case CategoryChartPeriod.lastMonth:
+        return (
+          start: DateTime(now.year, now.month - 1, 1),
+          end: DateTime(now.year, now.month, 0),
+        );
+      case CategoryChartPeriod.last30Days:
+        // 30 hari termasuk hari ini
+        return (start: today.subtract(const Duration(days: 29)), end: today);
+      case CategoryChartPeriod.allTime:
+        return (start: null, end: null);
+    }
+  }
 }
 
 final categoryChartPeriodProvider = StateProvider<CategoryChartPeriod>((ref) {
@@ -138,24 +162,31 @@ final categoryChartDataProvider =
   final type = ref.watch(categoryChartTypeProvider);
   final period = ref.watch(categoryChartPeriodProvider);
 
-  String? startDate;
-  String? endDate;
-
-  final now = DateTime.now();
-  if (period == CategoryChartPeriod.thisMonth) {
-    final start = DateTime(now.year, now.month, 1);
-    final end = DateTime(now.year, now.month + 1, 0);
-    startDate = DateFormatter.toLocalDate(start);
-    endDate = DateFormatter.toLocalDate(end);
-  } else if (period == CategoryChartPeriod.last30Days) {
-    final start = now.subtract(const Duration(days: 30));
-    startDate = DateFormatter.toLocalDate(start);
-    endDate = DateFormatter.toLocalDate(now);
-  }
+  final range = period.range(DateTime.now());
 
   return repo.getCategoryBreakdown(
     type: type,
-    startDate: startDate,
-    endDate: endDate,
+    startDate: range.start != null ? DateFormatter.toLocalDate(range.start!) : null,
+    endDate: range.end != null ? DateFormatter.toLocalDate(range.end!) : null,
   );
+});
+
+/// Jumlah transaksi yang ditampilkan pada dropdown rincian kategori.
+const categoryDetailPreviewLimit = 10;
+
+/// Transaksi terbaru suatu kategori pada periode & tipe grafik yang aktif.
+/// Dimuat saat dropdown kategori dibuka saja (autoDispose).
+final categoryTransactionsProvider = FutureProvider.autoDispose
+    .family<List<TransactionModel>, String>((ref, categoryId) async {
+  ref.watch(transactionsVersionProvider);
+  final type = ref.watch(categoryChartTypeProvider);
+  final range = ref.watch(categoryChartPeriodProvider).range(DateTime.now());
+
+  return ref.read(transactionRepositoryProvider).getAll(
+        categoryId: categoryId,
+        type: type.value,
+        startDate: range.start != null ? DateFormatter.toLocalDate(range.start!) : null,
+        endDate: range.end != null ? DateFormatter.toLocalDate(range.end!) : null,
+        limit: categoryDetailPreviewLimit,
+      );
 });

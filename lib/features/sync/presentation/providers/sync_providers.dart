@@ -159,8 +159,9 @@ class SyncNotifier extends StateNotifier<SyncState> {
   Future<void> _init() async {
     final lastTime = await DriveSyncService.instance.getLastSyncTime();
     final txCount = await DatabaseHelper.instance.getTransactionCount();
+    if (!mounted) return;
     state = state.copyWith(lastSyncTime: lastTime, localTxCount: txCount);
-    if (await GoogleAuthService.instance.isLoggedIn()) {
+    if (await GoogleAuthService.instance.isLoggedIn() && mounted) {
       await checkRemoteBackup();
       DriveSyncService.instance.triggerBackgroundSync(immediate: true, isDataChange: false);
     }

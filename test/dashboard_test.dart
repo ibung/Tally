@@ -28,6 +28,7 @@ class FakeTransactionRepository implements TransactionRepository {
     String? startDate,
     String? endDate,
     String? searchQuery,
+    String? categoryId,
     int limit = 100,
     int offset = 0,
   }) async {
@@ -447,7 +448,7 @@ void main() {
       expect(find.text('Pengeluaran'), findsOneWidget);
 
       // Check Kuota
-      expect(find.text('Kuota'), findsOneWidget);
+      expect(find.text('Kuota Bulan Ini'), findsOneWidget);
 
       // Check Transaction List
       expect(find.text('Transaksi'), findsOneWidget);

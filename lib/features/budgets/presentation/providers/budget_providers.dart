@@ -4,6 +4,7 @@ import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/shared/models/budget_model.dart';
 import 'package:tally/shared/repositories/budget_repository.dart';
 import 'package:tally/core/services/drive_sync_service.dart';
+import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
 
 final budgetRepositoryProvider = Provider<BudgetRepository>((ref) {
   return BudgetRepository();
@@ -32,7 +33,6 @@ class BudgetsNotifier extends AsyncNotifier<List<DailyBudgetModel>> {
   Future<void> refresh() async {
     final date = ref.read(selectedDateForBudgetsProvider);
     final localDate = DateFormatter.toLocalDate(date);
-    state = const AsyncValue.loading();
     state = await AsyncValue.guard(() => _fetchBudgets(localDate));
   }
 
@@ -112,34 +112,68 @@ final budgetsProvider = AsyncNotifierProvider<BudgetsNotifier, List<DailyBudgetM
 /// Filter periode kuota yang dipilih pada tampilan (null = Semua)
 final selectedBudgetPeriodFilterProvider = StateProvider<BudgetPeriod?>((ref) => null);
 
-/// Ringkasan kolektif kuota seluruh kategori, di mana sisa kuota dihimpun menjadi 'Tabungan/Sisa'
-/// dan kelebihan pengeluaran suatu kategori ditutup dari Tabungan/Sisa.
-/// Tabungan/Sisa di-reset 1 bulan sekali setiap awal bulan.
-final dailyBudgetSummaryProvider = Provider<({
-  int totalLimit,
-  int totalSpent,
-  int remaining,
-  int tabunganSisa,
-  int deficitsCovered,
-  bool hasDeficitCovered,
-})>((ref) {
+/// Ringkasan kolektif kuota untuk satu bulan kalender (tanggal 1 s/d akhir bulan).
+/// Sisa kuota seluruh kategori dihimpun menjadi 'Tabungan/Sisa', dan kelebihan
+/// pengeluaran suatu kuota ditutup dari Tabungan/Sisa.
+class BudgetMonthSummary {
+  /// Rencana kuota bulan ini (harian x jumlah hari aktif + bulanan).
+  final int totalLimit;
+
+  /// Pengeluaran yang tercatat ke kuota selama bulan ini.
+  final int totalSpent;
+
+  /// Kelebihan pengeluaran kuota yang ditutup dari Tabungan/Sisa.
+  final int deficitsCovered;
+
+  /// Rencana kuota yang belum terpakai (per kuota, tidak pernah negatif).
+  final int pendingPlan;
+
+  const BudgetMonthSummary({
+    required this.totalLimit,
+    required this.totalSpent,
+    required this.deficitsCovered,
+    required this.pendingPlan,
+  });
+
+  /// Tabungan/Sisa: rencana dikurangi terpakai (negatif = defisit).
+  int get remaining => totalLimit - totalSpent;
+  bool get hasDeficitCovered => deficitsCovered > 0;
+
+  /// Hanya kuota aktif yang dihitung.
+  factory BudgetMonthSummary.from(Iterable<DailyBudgetModel> budgets, DateTime month) {
+    var limit = 0, spent = 0, deficits = 0, pending = 0;
+    for (final b in budgets.where((b) => b.isActive)) {
+      final plan = b.planForMonth(month);
+      limit += plan;
+      spent += b.monthSpent;
+      if (b.monthSpent > plan) {
+        deficits += b.monthSpent - plan;
+      } else {
+        pending += plan - b.monthSpent;
+      }
+    }
+    return BudgetMonthSummary(
+      totalLimit: limit,
+      totalSpent: spent,
+      deficitsCovered: deficits,
+      pendingPlan: pending,
+    );
+  }
+}
+
+final budgetMonthSummaryProvider = Provider<BudgetMonthSummary>((ref) {
   final budgets = ref.watch(budgetsProvider).valueOrNull ?? [];
-  final activeBudgets = budgets.where((b) => b.isActive).toList();
+  final month = ref.watch(selectedDateForBudgetsProvider);
+  return BudgetMonthSummary.from(budgets, month);
+});
 
-  final totalLimit = activeBudgets.fold<int>(0, (sum, b) => sum + b.dailyLimit);
-  final totalSpent = activeBudgets.fold<int>(0, (sum, b) => sum + b.spent);
-  final tabunganSisa = totalLimit - totalSpent;
-
-  final deficitsCovered = activeBudgets
-      .where((b) => b.spent > b.dailyLimit)
-      .fold<int>(0, (sum, b) => sum + (b.spent - b.dailyLimit));
-
-  return (
-    totalLimit: totalLimit,
-    totalSpent: totalSpent,
-    remaining: tabunganSisa,
-    tabunganSisa: tabunganSisa,
-    deficitsCovered: deficitsCovered,
-    hasDeficitCovered: deficitsCovered > 0,
-  );
+/// Perkiraan uang tersisa di akhir bulan berjalan:
+/// total saldo saat ini dikurangi rencana kuota yang belum terpakai.
+/// Null bila tanggal acuan kuota bukan bulan berjalan (saldo saat ini tidak relevan).
+final budgetMonthEndEstimateProvider = Provider<int?>((ref) {
+  final month = ref.watch(selectedDateForBudgetsProvider);
+  final now = DateTime.now();
+  if (month.year != now.year || month.month != now.month) return null;
+  final balance = ref.watch(totalActiveBalanceProvider);
+  return balance - ref.watch(budgetMonthSummaryProvider).pendingPlan;
 });

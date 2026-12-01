@@ -193,12 +193,8 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
     switch (period) {
       case BudgetPeriod.daily:
         return Icons.today_rounded;
-      case BudgetPeriod.weekly:
-        return Icons.date_range_rounded;
       case BudgetPeriod.monthly:
         return Icons.calendar_month_rounded;
-      case BudgetPeriod.custom:
-        return Icons.all_inclusive_rounded;
     }
   }
 
@@ -231,24 +227,27 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                           return true;
                         }).toList();
 
-                        final totalLimit = activeList.fold<int>(0, (s, b) => s + b.dailyLimit);
-                        final totalSpent = activeList.fold<int>(0, (s, b) => s + b.spent);
-                        final remaining = totalLimit - totalSpent;
+                        // Ringkasan dihitung untuk 1 bulan kalender penuh dari tanggal acuan
+                        final summary = BudgetMonthSummary.from(activeList, activeDate);
+                        final totalLimit = summary.totalLimit;
+                        final totalSpent = summary.totalSpent;
+                        final remaining = summary.remaining;
                         final progress = totalLimit > 0
                             ? (totalSpent / totalLimit).clamp(0.0, 1.0)
                             : 0.0;
+                        // Perkiraan sisa akhir bulan hanya untuk tampilan semua kuota
+                        final monthEndEstimate = _periodFilter == null
+                            ? ref.watch(budgetMonthEndEstimateProvider)
+                            : null;
+                        final monthLabel = DateFormatter.formatMonthYear(activeDate);
 
                         String headerTitle;
                         if (_periodFilter == BudgetPeriod.daily) {
-                          headerTitle = 'Total Kuota Harian Hari Ini';
-                        } else if (_periodFilter == BudgetPeriod.weekly) {
-                          headerTitle = 'Total Kuota Mingguan Aktif';
+                          headerTitle = 'Kuota Harian • $monthLabel';
                         } else if (_periodFilter == BudgetPeriod.monthly) {
-                          headerTitle = 'Total Kuota Bulanan Aktif';
-                        } else if (_periodFilter == BudgetPeriod.custom) {
-                          headerTitle = 'Total Kuota Bebas Aktif';
+                          headerTitle = 'Kuota Bulanan • $monthLabel';
                         } else {
-                          headerTitle = 'Total Kuota & Tabungan/Sisa';
+                          headerTitle = 'Rencana Kuota • $monthLabel';
                         }
 
                         return Container(
@@ -339,6 +338,13 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                                   ),
                                 ],
                               ),
+                              if (monthEndEstimate != null) ...[
+                                const SizedBox(height: 14),
+                                _MonthEndEstimateBox(
+                                  estimate: monthEndEstimate,
+                                  pendingPlan: summary.pendingPlan,
+                                ),
+                              ],
                               const SizedBox(height: 8),
                               Row(
                                 children: [
@@ -367,7 +373,7 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                     ),
                     const SizedBox(height: 20),
 
-                    // Period Filter Pills (Semua | Harian | Mingguan | Bulanan)
+                    // Period Filter Pills (Semua | Harian | Bulanan)
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
@@ -385,21 +391,9 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                           ),
                           const SizedBox(width: 8),
                           _FilterChip(
-                            label: 'Mingguan',
-                            selected: _periodFilter == BudgetPeriod.weekly,
-                            onTap: () => setState(() => _periodFilter = BudgetPeriod.weekly),
-                          ),
-                          const SizedBox(width: 8),
-                          _FilterChip(
                             label: 'Bulanan',
                             selected: _periodFilter == BudgetPeriod.monthly,
                             onTap: () => setState(() => _periodFilter = BudgetPeriod.monthly),
-                          ),
-                          const SizedBox(width: 8),
-                          _FilterChip(
-                            label: 'Bebas',
-                            selected: _periodFilter == BudgetPeriod.custom,
-                            onTap: () => setState(() => _periodFilter = BudgetPeriod.custom),
                           ),
                         ],
                       ),
@@ -506,10 +500,7 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                     emptyTitle = 'Tidak ada kuota nonaktif';
                     emptySubtitle = 'Kuota yang dinonaktifkan akan muncul di sini';
                   } else {
-                    if (_periodFilter == BudgetPeriod.weekly) {
-                      emptyTitle = 'Belum ada kuota mingguan';
-                      emptySubtitle = 'Buat kuota mingguan untuk mengatur belanja 7 hari ke depan';
-                    } else if (_periodFilter == BudgetPeriod.monthly) {
+                    if (_periodFilter == BudgetPeriod.monthly) {
                       emptyTitle = 'Belum ada kuota bulanan';
                       emptySubtitle = 'Buat kuota bulanan untuk membatasi pengeluaran per bulan berjalan';
                     } else if (_periodFilter == BudgetPeriod.daily) {
@@ -517,7 +508,7 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                       emptySubtitle = 'Buat batas kuota harian untuk membatasi pengeluaran per hari';
                     } else {
                       emptyTitle = 'Belum ada kuota belanja';
-                      emptySubtitle = 'Tambah kuota Harian, Mingguan, atau Bulanan untuk mengontrol pengeluaran';
+                      emptySubtitle = 'Tambah kuota Harian atau Bulanan untuk mengontrol pengeluaran';
                     }
                   }
 
@@ -835,6 +826,67 @@ class _FilterChip extends StatelessWidget {
             color: selected ? AppTheme.textPrimary(context) : AppTheme.textSecondary(context),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Perkiraan uang tersisa di akhir bulan bila seluruh kuota terpakai sesuai rencana.
+class _MonthEndEstimateBox extends StatelessWidget {
+  final int estimate;
+  final int pendingPlan;
+
+  const _MonthEndEstimateBox({required this.estimate, required this.pendingPlan});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.chipBg(context),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.event_available_rounded,
+            size: 18,
+            color: AppTheme.textPrimary(context),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Perkiraan sisa uang akhir bulan',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: AppTheme.textSecondary(context),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Total saldo dikurangi kuota belum terpakai ${CurrencyFormatter.format(pendingPlan)}',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: AppTheme.textMuted(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            CurrencyFormatter.format(estimate),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary(context),
+            ),
+          ),
+        ],
       ),
     );
   }

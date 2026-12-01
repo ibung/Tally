@@ -77,6 +77,9 @@ class CategoryModel {
   }
 }
 
+/// Id pengganti untuk transaksi tanpa kategori pada rincian grafik.
+const kUncategorizedCategoryId = 'uncategorized';
+
 class CategoryChartItem {
   final String categoryId;
   final String categoryName;

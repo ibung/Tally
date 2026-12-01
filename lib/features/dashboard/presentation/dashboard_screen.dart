@@ -134,7 +134,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final historicalBalanceAsync = ref.watch(historicalEndBalanceProvider);
     final dailySummaryAsync = ref.watch(dailySummaryProvider);
     final budgetsAsync = ref.watch(budgetsProvider);
-    final budgetSummary = ref.watch(dailyBudgetSummaryProvider);
+    final budgetSummary = ref.watch(budgetMonthSummaryProvider);
     final transactionsAsync = ref.watch(transactionsProvider);
 
     return Scaffold(
@@ -787,14 +787,7 @@ class _DailyCashFlowCard extends StatelessWidget {
 
 class _DailyBudgetOverviewCard extends StatelessWidget {
   final AsyncValue<List<DailyBudgetModel>> budgetsAsync;
-  final ({
-    int totalLimit,
-    int totalSpent,
-    int remaining,
-    int tabunganSisa,
-    int deficitsCovered,
-    bool hasDeficitCovered,
-  }) budgetSummary;
+  final BudgetMonthSummary budgetSummary;
 
   const _DailyBudgetOverviewCard({
     required this.budgetsAsync,
@@ -891,7 +884,7 @@ class _DailyBudgetOverviewCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          'Kuota',
+                          'Kuota Bulan Ini',
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
