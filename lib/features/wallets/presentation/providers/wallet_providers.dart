@@ -61,7 +61,6 @@ class WalletsNotifier extends AsyncNotifier<List<WalletModel>> {
     required String type,
     int? targetBalance,
     int? openingBalance,
-    DateTime? correctionDate,
     String? icon,
     String? color,
   }) async {
@@ -69,30 +68,23 @@ class WalletsNotifier extends AsyncNotifier<List<WalletModel>> {
     final current = await repo.getById(id) ?? state.valueOrNull?.firstWhere((w) => w.id == id);
     if (current == null) return;
 
+    // Koreksi saldo selalu dicatat hari ini: selisih antara saldo baru dan
+    // saldo dompet saat ini (sama dengan yang tampil di tab Dompet).
     final newTarget = targetBalance ?? openingBalance;
     if (newTarget != null) {
-      final effectiveDate = correctionDate ?? DateTime.now();
-      final localDate = DateFormatter.toLocalDate(effectiveDate);
-      final balanceAsOfDate = await repo.getWalletBalance(id, upToLocalDate: localDate);
-      final balanceDiff = newTarget - balanceAsOfDate;
+      final balanceDiff = newTarget - await repo.getWalletBalance(id);
       if (balanceDiff != 0) {
         try {
           final txRepo = ref.read(transactionRepositoryProvider);
           final now = DateTime.now();
-          final isSameDay = effectiveDate.year == now.year &&
-              effectiveDate.month == now.month &&
-              effectiveDate.day == now.day;
-          final occurredAt = isSameDay
-              ? now
-              : DateTime(effectiveDate.year, effectiveDate.month, effectiveDate.day, 12, 0, 0);
 
           final correctionTx = TransactionModel(
             id: _uuid.v4(),
             type: balanceDiff > 0 ? TransactionType.income : TransactionType.expense,
             amount: balanceDiff.abs(),
             walletId: id,
-            occurredAt: occurredAt,
-            localDate: localDate,
+            occurredAt: now,
+            localDate: DateFormatter.toLocalDate(now),
             note: 'Koreksi Saldo',
             createdAt: now,
             updatedAt: now,
@@ -118,7 +110,6 @@ class WalletsNotifier extends AsyncNotifier<List<WalletModel>> {
     await repo.update(updated);
     await refresh();
     try {
-      ref.invalidate(historicalEndBalanceProvider);
       ref.invalidate(dailySummaryProvider);
       ref.read(transactionsProvider.notifier).refresh();
     } catch (_) {}

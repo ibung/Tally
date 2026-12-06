@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tally/core/utils/formatters.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
 import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
@@ -235,7 +236,7 @@ void main() {
       expect(tx.walletId, walletId);
     });
 
-    test('Updating wallet with specific correctionDate records transaction on that date', () async {
+    test('Koreksi saldo selalu dicatat hari ini dari saldo saat ini', () async {
       final fakeTxRepo = FakeTxRepositoryForWalletTest();
       final testContainer = ProviderContainer(
         overrides: [
@@ -252,23 +253,22 @@ void main() {
           );
 
       final walletId = (await testContainer.read(walletsProvider.future)).first.id;
-      final yesterday = DateTime.now().subtract(const Duration(days: 1));
 
       await testContainer.read(walletsProvider.notifier).updateWallet(
             id: walletId,
             name: 'Dompet Tunai',
             type: 'cash',
             targetBalance: 150000,
-            correctionDate: yesterday,
           );
 
       expect(fakeTxRepo.inserted.length, 1);
       final tx = fakeTxRepo.inserted.first;
+      final now = DateTime.now();
       expect(tx.note, 'Koreksi Saldo');
-      expect(tx.localDate, '${yesterday.year.toString().padLeft(4, '0')}-${yesterday.month.toString().padLeft(2, '0')}-${yesterday.day.toString().padLeft(2, '0')}');
-      expect(tx.occurredAt.year, yesterday.year);
-      expect(tx.occurredAt.month, yesterday.month);
-      expect(tx.occurredAt.day, yesterday.day);
+      expect(tx.type, TransactionType.income);
+      expect(tx.amount, 50000);
+      expect(tx.localDate, DateFormatter.toLocalDate(now));
+      expect(tx.occurredAt.difference(now).inMinutes.abs() < 1, true);
     });
   });
 }

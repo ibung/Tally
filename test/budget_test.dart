@@ -225,7 +225,7 @@ void main() {
       expect(summary.pendingPlan, 1200000);
     });
 
-    test('Perkiraan sisa akhir bulan = saldo - kuota belum terpakai (bulan berjalan saja)', () async {
+    test('Perkiraan sisa akhir bulan = saldo - kuota bulan berjalan yang belum terpakai', () async {
       final now = DateTime.now();
       final repo = FakeBudgetRepository();
       final c = ProviderContainer(overrides: [
@@ -242,12 +242,14 @@ void main() {
             startDate: DateFormatter.toLocalDate(DateTime(now.year, now.month, 1)),
           );
       await c.read(budgetsProvider.future);
+      await c.read(currentMonthBudgetSummaryProvider.future);
       expect(c.read(budgetMonthEndEstimateProvider), 1800000);
 
-      // Bulan lain: saldo saat ini tidak relevan
+      // Tanggal acuan lain (mis. navigator Beranda mundur) tidak mengubah estimasi bulan berjalan
       c.read(selectedDateForBudgetsProvider.notifier).state = DateTime(now.year, now.month - 1, 5);
       await c.read(budgetsProvider.future);
-      expect(c.read(budgetMonthEndEstimateProvider), isNull);
+      await c.read(currentMonthBudgetSummaryProvider.future);
+      expect(c.read(budgetMonthEndEstimateProvider), 1800000);
     });
 
     test('Periode lama weekly/custom dibaca sebagai harian', () {

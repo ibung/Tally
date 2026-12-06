@@ -167,13 +167,22 @@ final budgetMonthSummaryProvider = Provider<BudgetMonthSummary>((ref) {
   return BudgetMonthSummary.from(budgets, month);
 });
 
-/// Perkiraan uang tersisa di akhir bulan berjalan:
-/// total saldo saat ini dikurangi rencana kuota yang belum terpakai.
-/// Null bila tanggal acuan kuota bukan bulan berjalan (saldo saat ini tidak relevan).
-final budgetMonthEndEstimateProvider = Provider<int?>((ref) {
-  final month = ref.watch(selectedDateForBudgetsProvider);
+/// Ringkasan kuota bulan berjalan, terlepas dari tanggal yang sedang dibuka
+/// di Beranda/Kuota. Dimuat ulang setiap daftar kuota berubah.
+final currentMonthBudgetSummaryProvider = FutureProvider<BudgetMonthSummary>((ref) async {
+  ref.watch(budgetsProvider);
   final now = DateTime.now();
-  if (month.year != now.year || month.month != now.month) return null;
-  final balance = ref.watch(totalActiveBalanceProvider);
-  return balance - ref.watch(budgetMonthSummaryProvider).pendingPlan;
+  final budgets = await ref
+      .read(budgetRepositoryProvider)
+      .getAll(forLocalDate: DateFormatter.toLocalDate(now));
+  return BudgetMonthSummary.from(budgets, now);
+});
+
+/// Perkiraan uang tersisa di akhir bulan berjalan:
+/// total saldo saat ini dikurangi rencana kuota bulan ini yang belum terpakai.
+/// Null selama ringkasan kuota masih dimuat.
+final budgetMonthEndEstimateProvider = Provider<int?>((ref) {
+  final summary = ref.watch(currentMonthBudgetSummaryProvider).valueOrNull;
+  if (summary == null) return null;
+  return ref.watch(totalActiveBalanceProvider) - summary.pendingPlan;
 });

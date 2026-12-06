@@ -235,8 +235,11 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                         final progress = totalLimit > 0
                             ? (totalSpent / totalLimit).clamp(0.0, 1.0)
                             : 0.0;
-                        // Perkiraan sisa akhir bulan hanya untuk tampilan semua kuota
-                        final monthEndEstimate = _periodFilter == null
+                        // Perkiraan sisa akhir bulan hanya untuk semua kuota di bulan berjalan
+                        final now = DateTime.now();
+                        final isCurrentMonth =
+                            activeDate.year == now.year && activeDate.month == now.month;
+                        final monthEndEstimate = _periodFilter == null && isCurrentMonth
                             ? ref.watch(budgetMonthEndEstimateProvider)
                             : null;
                         final monthLabel = DateFormatter.formatMonthYear(activeDate);

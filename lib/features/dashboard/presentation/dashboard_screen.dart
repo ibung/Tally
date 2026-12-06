@@ -5,6 +5,7 @@ import 'package:tally/core/theme/app_theme.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/budgets/presentation/providers/budget_providers.dart';
 import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
+import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
 import 'package:tally/features/transactions/presentation/widgets/transaction_form_sheet.dart';
 import 'package:tally/shared/models/budget_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
@@ -79,7 +80,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   Future<void> _refresh() async {
     await ref.read(transactionsProvider.notifier).refresh();
     await ref.read(budgetsProvider.notifier).refresh();
-    ref.invalidate(historicalEndBalanceProvider);
+    await ref.read(walletsProvider.notifier).refresh();
     ref.invalidate(dailySummaryProvider);
   }
 
@@ -131,7 +132,9 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final selectedDate = ref.watch(selectedTransactionDateProvider);
     final isToday = _isSameDay(selectedDate, DateTime.now());
 
-    final historicalBalanceAsync = ref.watch(historicalEndBalanceProvider);
+    final walletsAsync = ref.watch(walletsProvider);
+    final totalBalance = ref.watch(totalActiveBalanceProvider);
+    final monthEndEstimate = ref.watch(budgetMonthEndEstimateProvider);
     final dailySummaryAsync = ref.watch(dailySummaryProvider);
     final budgetsAsync = ref.watch(budgetsProvider);
     final budgetSummary = ref.watch(budgetMonthSummaryProvider);
@@ -238,10 +241,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // Card 1: Saldo Akhir Historis
-                    _HistoricalBalanceCard(
-                      selectedDate: selectedDate,
-                      balanceAsync: historicalBalanceAsync,
+                    // Card 1: Total Saldo & Estimasi Akhir Bulan (selalu kondisi hari ini)
+                    _BalanceOverviewCard(
+                      isLoading: !walletsAsync.hasValue,
+                      totalBalance: totalBalance,
+                      monthEndEstimate: monthEndEstimate,
                     ),
                     const SizedBox(height: 14),
 
@@ -509,17 +513,23 @@ class _DateNavigator extends StatelessWidget {
   }
 }
 
-class _HistoricalBalanceCard extends StatelessWidget {
-  final DateTime selectedDate;
-  final AsyncValue<int> balanceAsync;
+/// Total saldo seluruh dompet aktif dan perkiraan sisa uang di akhir bulan
+/// berjalan. Selalu menampilkan kondisi hari ini, tidak mengikuti navigator tanggal.
+class _BalanceOverviewCard extends StatelessWidget {
+  final bool isLoading;
+  final int totalBalance;
+  final int? monthEndEstimate;
 
-  const _HistoricalBalanceCard({
-    required this.selectedDate,
-    required this.balanceAsync,
+  const _BalanceOverviewCard({
+    required this.isLoading,
+    required this.totalBalance,
+    required this.monthEndEstimate,
   });
 
   @override
   Widget build(BuildContext context) {
+    final monthLabel = DateFormatter.formatMonthYear(DateTime.now());
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -549,7 +559,7 @@ class _HistoricalBalanceCard extends StatelessWidget {
                   ),
                   const SizedBox(width: 6),
                   Text(
-                    'Saldo Akhir Historis',
+                    'Total Saldo',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
@@ -566,7 +576,7 @@ class _HistoricalBalanceCard extends StatelessWidget {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  DateFormatter.formatDate(selectedDate),
+                  'Per hari ini',
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
@@ -577,39 +587,73 @@ class _HistoricalBalanceCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          balanceAsync.when(
-            loading: () => Text(
-              'Memuat...',
-              style: TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.textPrimary(context),
-              ),
-            ),
-            error: (_, __) => Text(
-              'Rp -',
-              style: TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.textPrimary(context),
-              ),
-            ),
-            data: (balance) => Text(
-              CurrencyFormatter.format(balance),
-              style: TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.textPrimary(context),
-                letterSpacing: -1,
-              ),
+          Text(
+            isLoading ? 'Memuat...' : CurrencyFormatter.format(totalBalance),
+            style: TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary(context),
+              letterSpacing: -1,
             ),
           ),
           const SizedBox(height: 4),
           Text(
-            'Posisi saldo seluruh dompet aktif di akhir tanggal ini',
+            'Saldo seluruh dompet aktif saat ini',
             style: TextStyle(
               fontSize: 11,
               color: AppTheme.textSecondary(context),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.chipBg(context),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.event_available_rounded,
+                  size: 18,
+                  color: AppTheme.textPrimary(context),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Estimasi sisa akhir $monthLabel',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.textSecondary(context),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Total saldo dikurangi kuota yang belum terpakai',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: AppTheme.textMuted(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  isLoading || monthEndEstimate == null
+                      ? '...'
+                      : CurrencyFormatter.format(monthEndEstimate!),
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary(context),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -943,8 +987,11 @@ class _DailyBudgetOverviewCard extends StatelessWidget {
                 const SizedBox(height: 10),
 
                 // Sub Info: Terpakai vs Tabungan/Sisa
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                // Wrap: nominal bulanan bisa panjang, turun ke baris baru di layar sempit
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 12,
+                  runSpacing: 4,
                   children: [
                     Text(
                       'Terpakai: ${CurrencyFormatter.format(totalSpent)} / ${CurrencyFormatter.format(totalLimit)}',

@@ -146,7 +146,6 @@ class SyncNotifier extends StateNotifier<SyncState> {
     ref.invalidate(transactionsProvider);
     ref.invalidate(budgetsProvider);
     ref.invalidate(dailySummaryProvider);
-    ref.invalidate(historicalEndBalanceProvider);
   }
 
   @override
@@ -368,7 +367,6 @@ class SyncNotifier extends StateNotifier<SyncState> {
       ref.invalidate(transactionsProvider);
       ref.invalidate(budgetsProvider);
       ref.invalidate(dailySummaryProvider);
-      ref.invalidate(historicalEndBalanceProvider);
 
       final txCount = await DatabaseHelper.instance.getTransactionCount();
 

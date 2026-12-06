@@ -90,18 +90,6 @@ class FakeTransactionRepository implements TransactionRepository {
             t.type == TransactionType.expense)
         .fold<int>(0, (sum, t) => sum + t.amount);
   }
-
-  @override
-  Future<int> getHistoricalEndBalance(String localDate) async {
-    final untilDate = _transactions.where((t) => t.localDate.compareTo(localDate) <= 0);
-    final inc = untilDate
-        .where((t) => t.type == TransactionType.income)
-        .fold<int>(0, (sum, t) => sum + t.amount);
-    final exp = untilDate
-        .where((t) => t.type == TransactionType.expense)
-        .fold<int>(0, (sum, t) => sum + t.amount);
-    return inc - exp;
-  }
 }
 
 void main() {

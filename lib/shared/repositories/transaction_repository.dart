@@ -151,26 +151,4 @@ class TransactionRepository {
 
     return (result.first['total'] as num?)?.toInt() ?? 0;
   }
-
-  /// Menghitung saldo akhir historis hingga akhir tanggal terpilih (PRD Bab 7)
-  Future<int> getHistoricalEndBalance(String localDate) async {
-    final database = await _db.database;
-
-    final res = await database.rawQuery('''
-      SELECT
-        (SELECT COALESCE(SUM(opening_balance), 0) FROM wallets WHERE is_archived = 0) AS opening,
-        COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount END), 0) AS income,
-        COALESCE(SUM(CASE WHEN t.type = 'expense' THEN t.amount END), 0) AS expense
-      FROM transactions t
-      INNER JOIN wallets w ON t.wallet_id = w.id
-      WHERE w.is_archived = 0 AND t.local_date <= ?
-    ''', [localDate]);
-    final row = res.first;
-    final totalOpening = (row['opening'] as num).toInt();
-    final totalIncome = (row['income'] as num).toInt();
-    final totalExpense = (row['expense'] as num).toInt();
-
-    // Catatan: Transfer tidak mengubah total saldo seluruh wallet (PRD Bab 7)
-    return totalOpening + totalIncome - totalExpense;
-  }
 }

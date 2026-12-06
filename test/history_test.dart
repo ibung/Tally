@@ -102,9 +102,6 @@ class FakeHistoryTransactionRepository implements TransactionRepository {
 
   @override
   Future<int> getBudgetSpentForDate(String budgetId, String localDate) async => 0;
-
-  @override
-  Future<int> getHistoricalEndBalance(String localDate) async => 0;
 }
 
 // Fake Wallet Repository
