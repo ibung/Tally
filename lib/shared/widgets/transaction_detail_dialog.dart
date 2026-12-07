@@ -49,33 +49,39 @@ class _TransactionDetailDialog extends ConsumerWidget {
     };
   }
 
-  void _confirmDelete(BuildContext context, WidgetRef ref) {
+  bool get _isCorrection => tx.isCorrection;
+
+  void _confirmDelete(BuildContext dialogContext, WidgetRef ref) {
     showDialog(
-      context: context,
+      context: dialogContext,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.white,
+        backgroundColor: AppTheme.cardBg(dialogContext),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text(
+        title: Text(
           'Hapus Transaksi?',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textPrimary(dialogContext)),
         ),
         content: Text(
           'Yakin ingin menghapus transaksi sebesar ${CurrencyFormatter.format(tx.amount)}?',
+          style: TextStyle(color: AppTheme.textSecondary(dialogContext)),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Batal', style: TextStyle(color: AppTheme.grey600)),
+            child: Text('Batal', style: TextStyle(color: AppTheme.textSecondary(dialogContext))),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.black,
-              foregroundColor: AppTheme.white,
+              backgroundColor: AppTheme.error(dialogContext),
+              foregroundColor: Colors.white,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
               elevation: 0,
             ),
             onPressed: () async {
               Navigator.pop(ctx);
+              if (dialogContext.mounted) {
+                Navigator.pop(dialogContext);
+              }
               await ref.read(transactionsProvider.notifier).deleteTransaction(tx.id);
             },
             child: const Text('Hapus'),
@@ -87,6 +93,8 @@ class _TransactionDetailDialog extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final isDark = AppTheme.isDark(context);
+
     return Center(
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24),
@@ -94,13 +102,14 @@ class _TransactionDetailDialog extends ConsumerWidget {
           color: Colors.transparent,
           child: Container(
             decoration: BoxDecoration(
-              color: AppTheme.white,
+              color: AppTheme.cardBg(context),
               borderRadius: BorderRadius.circular(24),
-              boxShadow: const [
+              border: Border.all(color: AppTheme.border(context)),
+              boxShadow: [
                 BoxShadow(
-                  color: Color(0x1A000000),
+                  color: isDark ? const Color(0x33000000) : const Color(0x1A000000),
                   blurRadius: 32,
-                  offset: Offset(0, 12),
+                  offset: const Offset(0, 12),
                 ),
               ],
             ),
@@ -111,9 +120,9 @@ class _TransactionDetailDialog extends ConsumerWidget {
                 // ── Header band ──────────────────────────────────────
                 Container(
                   padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-                  decoration: const BoxDecoration(
-                    color: AppTheme.black,
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+                  decoration: BoxDecoration(
+                    color: isDark ? const Color(0xFF1F1F1F) : AppTheme.black,
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
                   ),
                   child: Row(
                     children: [
@@ -131,7 +140,7 @@ class _TransactionDetailDialog extends ConsumerWidget {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              tx.type.label,
+                              _isCorrection ? 'Koreksi Saldo' : tx.type.label,
                               style: TextStyle(
                                 fontSize: 12,
                                 color: Colors.white.withValues(alpha: 0.6),
@@ -176,9 +185,15 @@ class _TransactionDetailDialog extends ConsumerWidget {
                     children: [
                       _DetailRow(
                         icon: Icons.calendar_today_outlined,
-                        label: 'Waktu',
+                        label: 'Waktu Transaksi',
                         value: DateFormatter.formatDateTime(tx.occurredAt),
                       ),
+                      if (tx.isEdited)
+                        _DetailRow(
+                          icon: Icons.history_rounded,
+                          label: 'Riwayat Edit',
+                          value: 'Diedit pada ${DateFormatter.formatDateTime(tx.updatedAt)}',
+                        ),
                       if (tx.type == TransactionType.transfer) ...[
                         _DetailRow(
                           icon: Icons.account_balance_wallet_outlined,
@@ -206,7 +221,7 @@ class _TransactionDetailDialog extends ConsumerWidget {
                       if (tx.budgetName != null)
                         _DetailRow(
                           icon: Icons.pie_chart_outline_rounded,
-                          label: 'Kuota Harian',
+                          label: 'Kuota',
                           value: tx.budgetName!,
                         ),
                       if (tx.note != null && tx.note!.isNotEmpty)
@@ -227,8 +242,8 @@ class _TransactionDetailDialog extends ConsumerWidget {
                       Expanded(
                         child: OutlinedButton.icon(
                           style: OutlinedButton.styleFrom(
-                            foregroundColor: AppTheme.black,
-                            side: const BorderSide(color: AppTheme.grey200),
+                            foregroundColor: AppTheme.textPrimary(context),
+                            side: BorderSide(color: AppTheme.border(context)),
                             padding: const EdgeInsets.symmetric(vertical: 13),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
@@ -237,7 +252,6 @@ class _TransactionDetailDialog extends ConsumerWidget {
                           icon: const Icon(Icons.delete_outline, size: 17),
                           label: const Text('Hapus'),
                           onPressed: () {
-                            Navigator.pop(context);
                             _confirmDelete(context, ref);
                           },
                         ),
@@ -246,8 +260,8 @@ class _TransactionDetailDialog extends ConsumerWidget {
                       Expanded(
                         child: ElevatedButton.icon(
                           style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.black,
-                            foregroundColor: AppTheme.white,
+                            backgroundColor: AppTheme.primaryButtonBg(context),
+                            foregroundColor: AppTheme.primaryButtonText(context),
                             padding: const EdgeInsets.symmetric(vertical: 13),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(12),
@@ -292,15 +306,15 @@ class _DetailRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 15, color: AppTheme.grey600),
+          Icon(icon, size: 15, color: AppTheme.textSecondary(context)),
           const SizedBox(width: 10),
           SizedBox(
             width: 105,
             child: Text(
               label,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
-                color: AppTheme.grey600,
+                color: AppTheme.textSecondary(context),
                 fontWeight: FontWeight.w500,
               ),
             ),
@@ -308,10 +322,10 @@ class _DetailRow extends StatelessWidget {
           Expanded(
             child: Text(
               value,
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 13,
                 fontWeight: FontWeight.w700,
-                color: AppTheme.black,
+                color: AppTheme.textPrimary(context),
               ),
             ),
           ),

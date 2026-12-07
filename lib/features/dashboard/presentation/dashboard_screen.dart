@@ -5,10 +5,13 @@ import 'package:tally/core/theme/app_theme.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/budgets/presentation/providers/budget_providers.dart';
 import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
+import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
 import 'package:tally/features/transactions/presentation/widgets/transaction_form_sheet.dart';
 import 'package:tally/shared/models/budget_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
 import 'package:tally/shared/widgets/transaction_detail_dialog.dart';
+import 'package:tally/features/sync/presentation/providers/sync_providers.dart';
+import 'package:tally/features/sync/presentation/widgets/sync_account_sheet.dart';
 
 class DashboardScreen extends ConsumerStatefulWidget {
   const DashboardScreen({super.key});
@@ -49,13 +52,19 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
       firstDate: DateTime(2020),
       lastDate: DateTime(2035),
       builder: (context, child) {
+        final isDark = AppTheme.isDark(context);
         return Theme(
           data: Theme.of(context).copyWith(
-            colorScheme: const ColorScheme.light(
-              primary: AppTheme.black,
-              onPrimary: AppTheme.white,
-              surface: AppTheme.white,
-              onSurface: AppTheme.black,
+            colorScheme: ColorScheme(
+              brightness: isDark ? Brightness.dark : Brightness.light,
+              primary: AppTheme.textPrimary(context),
+              onPrimary: AppTheme.bg(context),
+              surface: AppTheme.cardBg(context),
+              onSurface: AppTheme.textPrimary(context),
+              secondary: AppTheme.textPrimary(context),
+              onSecondary: AppTheme.bg(context),
+              error: Colors.red,
+              onError: AppTheme.white,
             ),
           ),
           child: child!,
@@ -71,11 +80,14 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
   Future<void> _refresh() async {
     await ref.read(transactionsProvider.notifier).refresh();
     await ref.read(budgetsProvider.notifier).refresh();
-    ref.invalidate(historicalEndBalanceProvider);
+    await ref.read(walletsProvider.notifier).refresh();
     ref.invalidate(dailySummaryProvider);
   }
 
   IconData _getTransactionIcon(TransactionModel tx) {
+    if (tx.isCorrection) {
+      return Icons.tune_rounded;
+    }
     if (tx.type == TransactionType.transfer) {
       return Icons.swap_horiz_rounded;
     }
@@ -120,20 +132,22 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
     final selectedDate = ref.watch(selectedTransactionDateProvider);
     final isToday = _isSameDay(selectedDate, DateTime.now());
 
-    final historicalBalanceAsync = ref.watch(historicalEndBalanceProvider);
+    final walletsAsync = ref.watch(walletsProvider);
+    final totalBalance = ref.watch(totalActiveBalanceProvider);
+    final monthEndEstimate = ref.watch(budgetMonthEndEstimateProvider);
     final dailySummaryAsync = ref.watch(dailySummaryProvider);
     final budgetsAsync = ref.watch(budgetsProvider);
-    final budgetSummary = ref.watch(dailyBudgetSummaryProvider);
+    final budgetSummary = ref.watch(budgetMonthSummaryProvider);
     final transactionsAsync = ref.watch(transactionsProvider);
 
     return Scaffold(
-      backgroundColor: AppTheme.white,
+      backgroundColor: AppTheme.bg(context),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () {
           TransactionFormSheet.show(context, date: selectedDate);
         },
-        backgroundColor: AppTheme.black,
-        foregroundColor: AppTheme.white,
+        backgroundColor: AppTheme.primaryButtonBg(context),
+        foregroundColor: AppTheme.primaryButtonText(context),
         elevation: 3,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
         icon: const Icon(Icons.add_rounded, size: 22),
@@ -147,8 +161,8 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
         ),
       ),
       body: RefreshIndicator(
-        color: AppTheme.black,
-        backgroundColor: AppTheme.white,
+        color: AppTheme.textPrimary(context),
+        backgroundColor: AppTheme.cardBg(context),
         onRefresh: _refresh,
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -159,6 +173,63 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    // Cloud Sync Banner (shown if not logged in)
+                    Consumer(
+                      builder: (context, ref, _) {
+                        final userAsync = ref.watch(googleUserProvider);
+                        final cachedUserAsync = ref.watch(cachedGoogleUserProvider);
+                        final isLoggedIn = userAsync.valueOrNull != null || (cachedUserAsync.valueOrNull?['email'] != null);
+                        if (isLoggedIn) return const SizedBox.shrink();
+
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 12),
+                          child: InkWell(
+                            onTap: () {
+                              SyncAccountSheet.show(context);
+                            },
+                            borderRadius: BorderRadius.circular(14),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                              decoration: BoxDecoration(
+                                color: AppTheme.subtleBg(context),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: AppTheme.border(context)),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(Icons.cloud_upload_outlined, size: 20, color: AppTheme.textPrimary(context)),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          'Cadangkan ke Google Drive',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.bold,
+                                            color: AppTheme.textPrimary(context),
+                                          ),
+                                        ),
+                                        Text(
+                                          'Amankan data keuangan Anda agar tidak hilang',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: AppTheme.textSecondary(context),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(Icons.chevron_right_rounded, size: 18, color: AppTheme.textSecondary(context)),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+
                     // Date Navigation Bar
                     _DateNavigator(
                       selectedDate: selectedDate,
@@ -170,10 +241,11 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                     ),
                     const SizedBox(height: 16),
 
-                    // Card 1: Saldo Akhir Historis
-                    _HistoricalBalanceCard(
-                      selectedDate: selectedDate,
-                      balanceAsync: historicalBalanceAsync,
+                    // Card 1: Total Saldo & Estimasi Akhir Bulan (selalu kondisi hari ini)
+                    _BalanceOverviewCard(
+                      isLoading: !walletsAsync.hasValue,
+                      totalBalance: totalBalance,
+                      monthEndEstimate: monthEndEstimate,
                     ),
                     const SizedBox(height: 14),
 
@@ -196,12 +268,12 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                       children: [
                         Row(
                           children: [
-                            const Text(
+                            Text(
                               'Transaksi',
                               style: TextStyle(
                                 fontSize: 18,
                                 fontWeight: FontWeight.bold,
-                                color: AppTheme.black,
+                                color: AppTheme.textPrimary(context),
                                 letterSpacing: -0.3,
                               ),
                             ),
@@ -210,15 +282,15 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                               data: (list) => Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: AppTheme.grey100,
+                                  color: AppTheme.chipBg(context),
                                   borderRadius: BorderRadius.circular(12),
                                 ),
                                 child: Text(
                                   '${list.length}',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
-                                    color: AppTheme.grey800,
+                                    color: AppTheme.textPrimary(context),
                                   ),
                                 ),
                               ),
@@ -228,10 +300,10 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                         ),
                         Text(
                           DateFormatter.formatRelative(selectedDate),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
-                            color: AppTheme.grey600,
+                            color: AppTheme.textSecondary(context),
                           ),
                         ),
                       ],
@@ -244,13 +316,13 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
 
             // Transactions List Slivers
             transactionsAsync.when(
-              loading: () => const SliverToBoxAdapter(
+              loading: () => SliverToBoxAdapter(
                 child: Padding(
-                  padding: EdgeInsets.symmetric(vertical: 40),
+                  padding: const EdgeInsets.symmetric(vertical: 40),
                   child: Center(
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
-                      color: AppTheme.black,
+                      color: AppTheme.textPrimary(context),
                     ),
                   ),
                 ),
@@ -261,7 +333,7 @@ class _DashboardScreenState extends ConsumerState<DashboardScreen> {
                   child: Center(
                     child: Text(
                       'Gagal memuat transaksi: $err',
-                      style: const TextStyle(color: AppTheme.grey600, fontSize: 13),
+                      style: TextStyle(color: AppTheme.textSecondary(context), fontSize: 13),
                     ),
                   ),
                 ),
@@ -333,13 +405,19 @@ class _DateNavigator extends StatelessWidget {
   Widget build(BuildContext context) {
     final relativeLabel = DateFormatter.formatRelative(selectedDate);
     final fullDateLabel = DateFormatter.formatDate(selectedDate);
+    final isSpecialRelative = relativeLabel == 'Hari ini' ||
+        relativeLabel == 'Kemarin' ||
+        relativeLabel == 'Besok';
+    final displayText = isSpecialRelative
+        ? '$relativeLabel • $fullDateLabel'
+        : DateFormatter.formatFullDateWithDay(selectedDate);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
       decoration: BoxDecoration(
-        color: AppTheme.white,
+        color: AppTheme.cardBg(context),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.grey200),
+        border: Border.all(color: AppTheme.border(context)),
       ),
       child: Row(
         children: [
@@ -347,7 +425,7 @@ class _DateNavigator extends StatelessWidget {
           IconButton(
             onPressed: onPrevious,
             icon: const Icon(Icons.chevron_left_rounded, size: 24),
-            color: AppTheme.black,
+            color: AppTheme.textPrimary(context),
             tooltip: 'Hari Sebelumnya',
             splashRadius: 20,
           ),
@@ -362,19 +440,19 @@ class _DateNavigator extends StatelessWidget {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    const Icon(
+                    Icon(
                       Icons.calendar_today_outlined,
                       size: 15,
-                      color: AppTheme.grey600,
+                      color: AppTheme.textSecondary(context),
                     ),
                     const SizedBox(width: 8),
                     Flexible(
                       child: Text(
-                        '$relativeLabel • $fullDateLabel',
-                        style: const TextStyle(
+                        displayText,
+                        style: TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
-                          color: AppTheme.black,
+                          color: AppTheme.textPrimary(context),
                         ),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -389,7 +467,7 @@ class _DateNavigator extends StatelessWidget {
           IconButton(
             onPressed: onNext,
             icon: const Icon(Icons.chevron_right_rounded, size: 24),
-            color: AppTheme.black,
+            color: AppTheme.textPrimary(context),
             tooltip: 'Hari Berikutnya',
             splashRadius: 20,
           ),
@@ -399,7 +477,7 @@ class _DateNavigator extends StatelessWidget {
             Container(
               height: 24,
               width: 1,
-              color: AppTheme.grey200,
+              color: AppTheme.border(context),
               margin: const EdgeInsets.symmetric(horizontal: 4),
             ),
             InkWell(
@@ -408,19 +486,19 @@ class _DateNavigator extends StatelessWidget {
               child: Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 decoration: BoxDecoration(
-                  color: AppTheme.grey100,
+                  color: AppTheme.chipBg(context),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                child: const Row(
+                child: Row(
                   children: [
-                    Icon(Icons.today_rounded, size: 14, color: AppTheme.black),
-                    SizedBox(width: 4),
+                    Icon(Icons.today_rounded, size: 14, color: AppTheme.textPrimary(context)),
+                    const SizedBox(width: 4),
                     Text(
                       'Hari Ini',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: AppTheme.black,
+                        color: AppTheme.textPrimary(context),
                       ),
                     ),
                   ],
@@ -435,28 +513,34 @@ class _DateNavigator extends StatelessWidget {
   }
 }
 
-class _HistoricalBalanceCard extends StatelessWidget {
-  final DateTime selectedDate;
-  final AsyncValue<int> balanceAsync;
+/// Total saldo seluruh dompet aktif dan perkiraan sisa uang di akhir bulan
+/// berjalan. Selalu menampilkan kondisi hari ini, tidak mengikuti navigator tanggal.
+class _BalanceOverviewCard extends StatelessWidget {
+  final bool isLoading;
+  final int totalBalance;
+  final int? monthEndEstimate;
 
-  const _HistoricalBalanceCard({
-    required this.selectedDate,
-    required this.balanceAsync,
+  const _BalanceOverviewCard({
+    required this.isLoading,
+    required this.totalBalance,
+    required this.monthEndEstimate,
   });
 
   @override
   Widget build(BuildContext context) {
+    final monthLabel = DateFormatter.formatMonthYear(DateTime.now());
+
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
-        color: AppTheme.white,
+        color: AppTheme.cardBg(context),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppTheme.black, width: 1.5),
-        boxShadow: const [
+        border: Border.all(color: AppTheme.borderStrong(context), width: 1.5),
+        boxShadow: [
           BoxShadow(
-            color: Color(0x06000000),
+            color: AppTheme.isDark(context) ? const Color(0x20000000) : const Color(0x06000000),
             blurRadius: 10,
-            offset: Offset(0, 4),
+            offset: const Offset(0, 4),
           ),
         ],
       ),
@@ -466,20 +550,20 @@ class _HistoricalBalanceCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Row(
+              Row(
                 children: [
                   Icon(
                     Icons.account_balance_wallet_rounded,
                     size: 16,
-                    color: AppTheme.grey600,
+                    color: AppTheme.textSecondary(context),
                   ),
-                  SizedBox(width: 6),
+                  const SizedBox(width: 6),
                   Text(
-                    'Saldo Akhir Historis',
+                    'Total Saldo',
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w500,
-                      color: AppTheme.grey600,
+                      color: AppTheme.textSecondary(context),
                       letterSpacing: 0.1,
                     ),
                   ),
@@ -488,54 +572,88 @@ class _HistoricalBalanceCard extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(
-                  color: AppTheme.grey100,
+                  color: AppTheme.chipBg(context),
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: Text(
-                  DateFormatter.formatDate(selectedDate),
-                  style: const TextStyle(
+                  'Per hari ini',
+                  style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
-                    color: AppTheme.grey800,
+                    color: AppTheme.textPrimary(context),
                   ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          balanceAsync.when(
-            loading: () => const Text(
-              'Memuat...',
-              style: TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.black,
-              ),
-            ),
-            error: (_, __) => const Text(
-              'Rp -',
-              style: TextStyle(
-                fontSize: 26,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.black,
-              ),
-            ),
-            data: (balance) => Text(
-              CurrencyFormatter.format(balance),
-              style: const TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w800,
-                color: AppTheme.black,
-                letterSpacing: -1,
-              ),
+          Text(
+            isLoading ? 'Memuat...' : CurrencyFormatter.format(totalBalance),
+            style: TextStyle(
+              fontSize: 28,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary(context),
+              letterSpacing: -1,
             ),
           ),
           const SizedBox(height: 4),
-          const Text(
-            'Posisi saldo seluruh dompet aktif di akhir tanggal ini',
+          Text(
+            'Saldo seluruh dompet aktif saat ini',
             style: TextStyle(
               fontSize: 11,
-              color: AppTheme.grey600,
+              color: AppTheme.textSecondary(context),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppTheme.chipBg(context),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.event_available_rounded,
+                  size: 18,
+                  color: AppTheme.textPrimary(context),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Estimasi sisa akhir $monthLabel',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                          color: AppTheme.textSecondary(context),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Total saldo dikurangi kuota yang belum terpakai',
+                        style: TextStyle(
+                          fontSize: 10,
+                          color: AppTheme.textMuted(context),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  isLoading || monthEndEstimate == null
+                      ? '...'
+                      : CurrencyFormatter.format(monthEndEstimate!),
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: AppTheme.textPrimary(context),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -555,7 +673,7 @@ class _DailyCashFlowCard extends StatelessWidget {
       loading: () => Container(
         height: 80,
         decoration: BoxDecoration(
-          color: AppTheme.grey100,
+          color: AppTheme.chipBg(context),
           borderRadius: BorderRadius.circular(16),
         ),
       ),
@@ -566,9 +684,9 @@ class _DailyCashFlowCard extends StatelessWidget {
         return Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
-            color: AppTheme.white,
+            color: AppTheme.cardBg(context),
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: AppTheme.grey200),
+            border: Border.all(color: AppTheme.border(context)),
           ),
           child: Column(
             children: [
@@ -581,13 +699,13 @@ class _DailyCashFlowCard extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: AppTheme.grey100,
+                            color: AppTheme.chipBg(context),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.arrow_downward_rounded,
                             size: 16,
-                            color: AppTheme.black,
+                            color: AppTheme.textPrimary(context),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -595,21 +713,21 @@ class _DailyCashFlowCard extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
+                              Text(
                                 'Pemasukan',
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: AppTheme.grey600,
+                                  color: AppTheme.textSecondary(context),
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
                               const SizedBox(height: 2),
                               Text(
                                 '+${CurrencyFormatter.format(summary.income)}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w800,
-                                  color: AppTheme.black,
+                                  color: AppTheme.textPrimary(context),
                                 ),
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -623,7 +741,7 @@ class _DailyCashFlowCard extends StatelessWidget {
                   Container(
                     height: 36,
                     width: 1,
-                    color: AppTheme.grey200,
+                    color: AppTheme.border(context),
                     margin: const EdgeInsets.symmetric(horizontal: 10),
                   ),
 
@@ -634,13 +752,13 @@ class _DailyCashFlowCard extends StatelessWidget {
                         Container(
                           padding: const EdgeInsets.all(8),
                           decoration: BoxDecoration(
-                            color: AppTheme.grey100,
+                            color: AppTheme.chipBg(context),
                             borderRadius: BorderRadius.circular(10),
                           ),
-                          child: const Icon(
+                          child: Icon(
                             Icons.arrow_upward_rounded,
                             size: 16,
-                            color: AppTheme.grey800,
+                            color: AppTheme.textPrimary(context),
                           ),
                         ),
                         const SizedBox(width: 10),
@@ -648,21 +766,21 @@ class _DailyCashFlowCard extends StatelessWidget {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              const Text(
+                              Text(
                                 'Pengeluaran',
                                 style: TextStyle(
                                   fontSize: 11,
-                                  color: AppTheme.grey600,
+                                  color: AppTheme.textSecondary(context),
                                   fontWeight: FontWeight.w500,
                                 ),
                               ),
                               const SizedBox(height: 2),
                               Text(
                                 '-${CurrencyFormatter.format(summary.expense)}',
-                                style: const TextStyle(
+                                style: TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w800,
-                                  color: AppTheme.grey800,
+                                  color: AppTheme.textPrimary(context),
                                 ),
                                 overflow: TextOverflow.ellipsis,
                               ),
@@ -677,16 +795,16 @@ class _DailyCashFlowCard extends StatelessWidget {
 
               if (summary.income > 0 || summary.expense > 0) ...[
                 const SizedBox(height: 12),
-                const Divider(color: AppTheme.grey200, height: 1),
+                Divider(color: AppTheme.border(context), height: 1),
                 const SizedBox(height: 10),
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    const Text(
+                    Text(
                       'Arus Kas Bersih',
                       style: TextStyle(
                         fontSize: 11,
-                        color: AppTheme.grey600,
+                        color: AppTheme.textSecondary(context),
                         fontWeight: FontWeight.w500,
                       ),
                     ),
@@ -697,7 +815,7 @@ class _DailyCashFlowCard extends StatelessWidget {
                       style: TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w800,
-                        color: net >= 0 ? AppTheme.black : AppTheme.grey800,
+                        color: AppTheme.textPrimary(context),
                       ),
                     ),
                   ],
@@ -713,7 +831,7 @@ class _DailyCashFlowCard extends StatelessWidget {
 
 class _DailyBudgetOverviewCard extends StatelessWidget {
   final AsyncValue<List<DailyBudgetModel>> budgetsAsync;
-  final ({int totalLimit, int totalSpent, int remaining}) budgetSummary;
+  final BudgetMonthSummary budgetSummary;
 
   const _DailyBudgetOverviewCard({
     required this.budgetsAsync,
@@ -726,7 +844,7 @@ class _DailyBudgetOverviewCard extends StatelessWidget {
       loading: () => Container(
         height: 70,
         decoration: BoxDecoration(
-          color: AppTheme.grey100,
+          color: AppTheme.chipBg(context),
           borderRadius: BorderRadius.circular(18),
         ),
       ),
@@ -738,23 +856,24 @@ class _DailyBudgetOverviewCard extends StatelessWidget {
           return Container(
             padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
             decoration: BoxDecoration(
-              color: AppTheme.grey100,
+              color: AppTheme.cardBg(context),
               borderRadius: BorderRadius.circular(18),
+              border: Border.all(color: AppTheme.border(context)),
             ),
             child: Row(
               children: [
-                const Icon(
+                Icon(
                   Icons.pie_chart_outline_rounded,
                   size: 20,
-                  color: AppTheme.grey600,
+                  color: AppTheme.textSecondary(context),
                 ),
                 const SizedBox(width: 12),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Belum ada kuota harian aktif',
+                    'Belum ada kuota aktif',
                     style: TextStyle(
                       fontSize: 12,
-                      color: AppTheme.grey600,
+                      color: AppTheme.textSecondary(context),
                       fontWeight: FontWeight.w500,
                     ),
                   ),
@@ -762,7 +881,7 @@ class _DailyBudgetOverviewCard extends StatelessWidget {
                 TextButton(
                   onPressed: () => context.go('/budgets'),
                   style: TextButton.styleFrom(
-                    foregroundColor: AppTheme.black,
+                    foregroundColor: AppTheme.textPrimary(context),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                   ),
                   child: const Text(
@@ -787,10 +906,10 @@ class _DailyBudgetOverviewCard extends StatelessWidget {
           child: Container(
             padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: AppTheme.white,
+              color: AppTheme.cardBg(context),
               borderRadius: BorderRadius.circular(18),
               border: Border.all(
-                color: isOver ? AppTheme.black : AppTheme.grey200,
+                color: isOver ? AppTheme.borderStrong(context) : AppTheme.border(context),
                 width: isOver ? 1.5 : 1,
               ),
             ),
@@ -802,52 +921,52 @@ class _DailyBudgetOverviewCard extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.pie_chart_outline_rounded,
                           size: 16,
-                          color: AppTheme.black,
+                          color: AppTheme.textPrimary(context),
                         ),
                         const SizedBox(width: 8),
-                        const Text(
-                          'Kuota Harian',
+                        Text(
+                          'Kuota Bulan Ini',
                           style: TextStyle(
                             fontSize: 13,
                             fontWeight: FontWeight.w700,
-                            color: AppTheme.black,
+                            color: AppTheme.textPrimary(context),
                           ),
                         ),
                         const SizedBox(width: 6),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                           decoration: BoxDecoration(
-                            color: AppTheme.grey100,
+                            color: AppTheme.chipBg(context),
                             borderRadius: BorderRadius.circular(8),
                           ),
                           child: Text(
                             '${activeBudgets.length}',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
-                              color: AppTheme.grey800,
+                              color: AppTheme.textPrimary(context),
                             ),
                           ),
                         ),
                       ],
                     ),
-                    const Row(
+                    Row(
                       children: [
                         Text(
                           'Lihat Semua',
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
-                            color: AppTheme.grey600,
+                            color: AppTheme.textSecondary(context),
                           ),
                         ),
                         Icon(
                           Icons.chevron_right_rounded,
                           size: 16,
-                          color: AppTheme.grey600,
+                          color: AppTheme.textSecondary(context),
                         ),
                       ],
                     ),
@@ -861,61 +980,96 @@ class _DailyBudgetOverviewCard extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: progress,
                     minHeight: 6,
-                    backgroundColor: AppTheme.grey200,
-                    valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.black),
+                    backgroundColor: AppTheme.border(context),
+                    valueColor: AlwaysStoppedAnimation<Color>(AppTheme.textPrimary(context)),
                   ),
                 ),
                 const SizedBox(height: 10),
 
-                // Sub Info: Terpakai vs Sisa
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                // Sub Info: Terpakai vs Tabungan/Sisa
+                // Wrap: nominal bulanan bisa panjang, turun ke baris baru di layar sempit
+                Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  spacing: 12,
+                  runSpacing: 4,
                   children: [
                     Text(
                       'Terpakai: ${CurrencyFormatter.format(totalSpent)} / ${CurrencyFormatter.format(totalLimit)}',
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 11,
-                        color: AppTheme.grey600,
+                        color: AppTheme.textSecondary(context),
                         fontWeight: FontWeight.w500,
                       ),
                     ),
                     Text(
                       !isOver
-                          ? 'Sisa: ${CurrencyFormatter.format(remaining)}'
-                          : 'Lebih: ${CurrencyFormatter.format(remaining.abs())}',
+                          ? 'Tabungan/Sisa: ${CurrencyFormatter.format(remaining)}'
+                          : 'Defisit: ${CurrencyFormatter.format(remaining.abs())}',
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w700,
-                        color: isOver ? AppTheme.black : AppTheme.grey800,
+                        color: AppTheme.textPrimary(context),
                       ),
                     ),
                   ],
                 ),
 
-                // Non-judgmental Over-budget notice (PRD Bab 4 & 7)
+                // Notice when deficit is covered from Tabungan/Sisa
+                if (budgetSummary.hasDeficitCovered && !isOver) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: AppTheme.chipBg(context),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.savings_outlined,
+                          size: 14,
+                          color: AppTheme.textPrimary(context),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Kelebihan kuota ${CurrencyFormatter.format(budgetSummary.deficitsCovered)} ditutup dari Tabungan/Sisa',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppTheme.textPrimary(context),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+
+                // Over-budget notice if collective Tabungan/Sisa exhausted
                 if (isOver) ...[
                   const SizedBox(height: 10),
                   Container(
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: AppTheme.grey100,
+                      color: AppTheme.chipBg(context),
                       borderRadius: BorderRadius.circular(8),
                     ),
                     child: Row(
                       children: [
-                        const Icon(
+                        Icon(
                           Icons.info_outline_rounded,
                           size: 14,
-                          color: AppTheme.black,
+                          color: AppTheme.textPrimary(context),
                         ),
                         const SizedBox(width: 6),
                         Expanded(
                           child: Text(
-                            'Pengeluaran hari ini melewati kuota sebesar ${CurrencyFormatter.format(remaining.abs())}',
-                            style: const TextStyle(
+                            'Pengeluaran melebihi total kuota & Tabungan/Sisa sebesar ${CurrencyFormatter.format(remaining.abs())}',
+                            style: TextStyle(
                               fontSize: 11,
                               fontWeight: FontWeight.w600,
-                              color: AppTheme.black,
+                              color: AppTheme.textPrimary(context),
                             ),
                           ),
                         ),
@@ -947,49 +1101,49 @@ class _EmptyTransactionsState extends StatelessWidget {
       margin: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
       padding: const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
       decoration: BoxDecoration(
-        color: AppTheme.white,
+        color: AppTheme.cardBg(context),
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(color: AppTheme.grey200),
+        border: Border.all(color: AppTheme.border(context)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Container(
             padding: const EdgeInsets.all(16),
-            decoration: const BoxDecoration(
-              color: AppTheme.grey100,
+            decoration: BoxDecoration(
+              color: AppTheme.chipBg(context),
               shape: BoxShape.circle,
             ),
-            child: const Icon(
+            child: Icon(
               Icons.receipt_long_outlined,
               size: 32,
-              color: AppTheme.grey600,
+              color: AppTheme.textSecondary(context),
             ),
           ),
           const SizedBox(height: 16),
-          const Text(
+          Text(
             'Belum ada transaksi',
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.bold,
-              color: AppTheme.black,
+              color: AppTheme.textPrimary(context),
             ),
           ),
           const SizedBox(height: 6),
           Text(
             'Tidak ada catatan keuangan pada ${DateFormatter.formatDate(selectedDate)}',
             textAlign: TextAlign.center,
-            style: const TextStyle(
+            style: TextStyle(
               fontSize: 12,
-              color: AppTheme.grey600,
+              color: AppTheme.textSecondary(context),
             ),
           ),
           const SizedBox(height: 18),
           OutlinedButton.icon(
             onPressed: onAddTap,
             style: OutlinedButton.styleFrom(
-              foregroundColor: AppTheme.black,
-              side: const BorderSide(color: AppTheme.black),
+              foregroundColor: AppTheme.textPrimary(context),
+              side: BorderSide(color: AppTheme.borderStrong(context)),
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
@@ -1020,10 +1174,13 @@ class _TransactionListItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final title = tx.type == TransactionType.transfer
-        ? '${tx.sourceWalletName ?? "Dompet"} ➔ ${tx.destinationWalletName ?? "Dompet"}'
-        : (tx.categoryName ??
-            (tx.type == TransactionType.income ? 'Pemasukan' : 'Pengeluaran'));
+    final isCorrection = tx.isCorrection;
+    final title = isCorrection
+        ? (tx.note ?? 'Koreksi Saldo')
+        : tx.type == TransactionType.transfer
+            ? '${tx.sourceWalletName ?? "Dompet"} ➔ ${tx.destinationWalletName ?? "Dompet"}'
+            : (tx.categoryName ??
+                (tx.type == TransactionType.income ? 'Pemasukan' : 'Pengeluaran'));
 
     final amountText = tx.type == TransactionType.income
         ? '+${CurrencyFormatter.format(tx.amount)}'
@@ -1034,9 +1191,9 @@ class _TransactionListItem extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(
-        color: AppTheme.white,
+        color: AppTheme.cardBg(context),
         borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppTheme.grey200),
+        border: Border.all(color: AppTheme.border(context)),
       ),
       child: InkWell(
         onTap: onTap,
@@ -1050,13 +1207,13 @@ class _TransactionListItem extends StatelessWidget {
                 width: 42,
                 height: 42,
                 decoration: BoxDecoration(
-                  color: AppTheme.grey100,
+                  color: AppTheme.chipBg(context),
                   borderRadius: BorderRadius.circular(12),
                 ),
                 child: Icon(
                   icon,
                   size: 20,
-                  color: AppTheme.black,
+                  color: AppTheme.textPrimary(context),
                 ),
               ),
               const SizedBox(width: 14),
@@ -1068,10 +1225,10 @@ class _TransactionListItem extends StatelessWidget {
                   children: [
                     Text(
                       title,
-                      style: const TextStyle(
+                      style: TextStyle(
                         fontSize: 14,
                         fontWeight: FontWeight.w700,
-                        color: AppTheme.black,
+                        color: AppTheme.textPrimary(context),
                       ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -1085,9 +1242,9 @@ class _TransactionListItem extends StatelessWidget {
                         if (tx.type != TransactionType.transfer && tx.walletName != null)
                           Text(
                             tx.walletName!,
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
-                              color: AppTheme.grey600,
+                              color: AppTheme.textSecondary(context),
                               fontWeight: FontWeight.w500,
                             ),
                           ),
@@ -1095,24 +1252,24 @@ class _TransactionListItem extends StatelessWidget {
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
                             decoration: BoxDecoration(
-                              color: AppTheme.grey100,
+                              color: AppTheme.chipBg(context),
                               borderRadius: BorderRadius.circular(4),
                             ),
                             child: Text(
                               tx.budgetName!,
-                              style: const TextStyle(
+                              style: TextStyle(
                                 fontSize: 10,
                                 fontWeight: FontWeight.w600,
-                                color: AppTheme.grey800,
+                                color: AppTheme.textPrimary(context),
                               ),
                             ),
                           ),
-                        if (tx.note != null && tx.note!.isNotEmpty)
+                        if (tx.note != null && tx.note!.isNotEmpty && !isCorrection)
                           Text(
                             '• "${tx.note!}"',
-                            style: const TextStyle(
+                            style: TextStyle(
                               fontSize: 11,
-                              color: AppTheme.grey600,
+                              color: AppTheme.textSecondary(context),
                               fontStyle: FontStyle.italic,
                             ),
                             maxLines: 1,
@@ -1120,11 +1277,20 @@ class _TransactionListItem extends StatelessWidget {
                           ),
                         Text(
                           '• ${DateFormatter.formatTime(tx.occurredAt)}',
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 11,
-                            color: AppTheme.grey600,
+                            color: AppTheme.textSecondary(context),
                           ),
                         ),
+                        if (tx.isEdited)
+                          Text(
+                            '• diedit ${DateFormatter.formatTime(tx.updatedAt)}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontStyle: FontStyle.italic,
+                              color: AppTheme.textSecondary(context),
+                            ),
+                          ),
                       ],
                     ),
                   ],
@@ -1140,10 +1306,10 @@ class _TransactionListItem extends StatelessWidget {
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.3,
                   color: tx.type == TransactionType.income
-                      ? AppTheme.black
+                      ? AppTheme.textPrimary(context)
                       : tx.type == TransactionType.expense
-                          ? AppTheme.grey800
-                          : AppTheme.grey600,
+                          ? (AppTheme.isDark(context) ? const Color(0xFFD4D4D8) : AppTheme.grey800)
+                          : AppTheme.textSecondary(context),
                 ),
               ),
             ],

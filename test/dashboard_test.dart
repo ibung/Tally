@@ -28,6 +28,7 @@ class FakeTransactionRepository implements TransactionRepository {
     String? startDate,
     String? endDate,
     String? searchQuery,
+    String? categoryId,
     int limit = 100,
     int offset = 0,
   }) async {
@@ -41,7 +42,7 @@ class FakeTransactionRepository implements TransactionRepository {
           .toList();
     }
     if (type != null) {
-      result = result.where((t) => t.type.value == type).toList();
+      result = result.where((t) => t.type.value == type && !t.isCorrection).toList();
     }
     if (localDate != null) {
       result = result.where((t) => t.localDate == localDate).toList();
@@ -82,7 +83,7 @@ class FakeTransactionRepository implements TransactionRepository {
 
   @override
   Future<({int income, int expense})> getDailySummary(String localDate) async {
-    final daily = _transactions.where((t) => t.localDate == localDate);
+    final daily = _transactions.where((t) => t.localDate == localDate && !t.isCorrection);
     final income = daily
         .where((t) => t.type == TransactionType.income)
         .fold<int>(0, (sum, t) => sum + t.amount);
@@ -100,19 +101,6 @@ class FakeTransactionRepository implements TransactionRepository {
             t.localDate == localDate &&
             t.type == TransactionType.expense)
         .fold<int>(0, (sum, t) => sum + t.amount);
-  }
-
-  @override
-  Future<int> getHistoricalEndBalance(String localDate) async {
-    const openingBalance = 500000;
-    final pastAndPresent = _transactions.where((t) => t.localDate.compareTo(localDate) <= 0);
-    final totalIncome = pastAndPresent
-        .where((t) => t.type == TransactionType.income)
-        .fold<int>(0, (sum, t) => sum + t.amount);
-    final totalExpense = pastAndPresent
-        .where((t) => t.type == TransactionType.expense)
-        .fold<int>(0, (sum, t) => sum + t.amount);
-    return openingBalance + totalIncome - totalExpense;
   }
 }
 
@@ -227,7 +215,7 @@ class FakeWalletRepository implements WalletRepository {
   }
 
   @override
-  Future<int> getWalletBalance(String walletId) async => 500000;
+  Future<int> getWalletBalance(String walletId, {String? upToLocalDate}) async => 500000;
 
   @override
   Future<int> getTotalBalance() async => 500000;
@@ -262,50 +250,6 @@ void main() {
       expect(DateFormatter.formatRelative(tomorrow), 'Besok');
     });
 
-    test('Historical end balance isolates past transactions from future dates', () async {
-      const dateA = '2026-10-10';
-      const dateB = '2026-10-11';
-
-      fakeTxRepo.addTx(TransactionModel(
-        id: 'tx-1',
-        type: TransactionType.income,
-        amount: 200000,
-        occurredAt: DateTime(2026, 10, 10, 10, 0),
-        localDate: dateA,
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      ));
-
-      fakeTxRepo.addTx(TransactionModel(
-        id: 'tx-2',
-        type: TransactionType.expense,
-        amount: 50000,
-        occurredAt: DateTime(2026, 10, 10, 12, 0),
-        localDate: dateA,
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      ));
-
-      // Future transaction on date B
-      fakeTxRepo.addTx(TransactionModel(
-        id: 'tx-3',
-        type: TransactionType.expense,
-        amount: 100000,
-        occurredAt: DateTime(2026, 10, 11, 14, 0),
-        localDate: dateB,
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      ));
-
-      // Balance on Date A: 500000 (opening) + 200000 - 50000 = 650000
-      final balanceDateA = await fakeTxRepo.getHistoricalEndBalance(dateA);
-      expect(balanceDateA, 650000);
-
-      // Balance on Date B: 650000 - 100000 = 550000
-      final balanceDateB = await fakeTxRepo.getHistoricalEndBalance(dateB);
-      expect(balanceDateB, 550000);
-    });
-
     test('Daily summary evaluates income and expense specifically for selected date', () async {
       const dateA = '2026-10-10';
 
@@ -333,11 +277,60 @@ void main() {
       expect(summary.income, 150000);
       expect(summary.expense, 40000);
     });
+
+    test('Koreksi Saldo is excluded from daily summary income and expense cashflow', () async {
+      const dateA = '2026-10-10';
+
+      // Koreksi saldo penambahan (balance correction up)
+      fakeTxRepo.addTx(TransactionModel(
+        id: 'tx-corr',
+        type: TransactionType.income,
+        amount: 250000,
+        note: 'Koreksi Saldo',
+        occurredAt: DateTime(2026, 10, 10, 8, 0),
+        localDate: dateA,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ));
+
+      // Regular income and expense
+      fakeTxRepo.addTx(TransactionModel(
+        id: 'tx-normal-inc',
+        type: TransactionType.income,
+        amount: 50000,
+        note: 'Gaji',
+        occurredAt: DateTime(2026, 10, 10, 10, 0),
+        localDate: dateA,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ));
+
+      fakeTxRepo.addTx(TransactionModel(
+        id: 'tx-normal-exp',
+        type: TransactionType.expense,
+        amount: 20000,
+        note: 'Makan',
+        occurredAt: DateTime(2026, 10, 10, 12, 0),
+        localDate: dateA,
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ));
+
+      // Daily summary cashflow must NOT include the 250000 koreksi saldo
+      final summary = await fakeTxRepo.getDailySummary(dateA);
+      expect(summary.income, 50000);
+      expect(summary.expense, 20000);
+    });
   });
 
   group('DashboardScreen Widget Rendering Tests', () {
-    testWidgets('Renders date navigator, historical balance, cashflow, and transactions',
+    testWidgets('Renders date navigator, total balance, cashflow, and transactions',
         (tester) async {
+      // Layar tinggi agar seluruh kartu & daftar transaksi ter-render tanpa scroll
+      tester.view.physicalSize = const Size(800, 1600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
       final testDate = DateTime(2026, 10, 10);
       final localDateStr = DateFormatter.toLocalDate(testDate);
 
@@ -391,15 +384,18 @@ void main() {
       expect(find.byIcon(Icons.chevron_right_rounded), findsWidgets);
       expect(find.byIcon(Icons.calendar_today_outlined), findsWidgets);
 
-      // Check Saldo Akhir Historis
-      expect(find.text('Saldo Akhir Historis'), findsOneWidget);
+      // Check Total Saldo & estimasi akhir bulan (selalu kondisi hari ini)
+      expect(find.text('Saldo Akhir Historis'), findsNothing);
+      expect(find.text('Total Saldo'), findsOneWidget);
+      expect(find.text('Per hari ini'), findsOneWidget);
+      expect(find.textContaining('Estimasi sisa akhir'), findsOneWidget);
 
       // Check Cash Flow
       expect(find.text('Pemasukan'), findsOneWidget);
       expect(find.text('Pengeluaran'), findsOneWidget);
 
-      // Check Kuota Harian
-      expect(find.text('Kuota Harian'), findsOneWidget);
+      // Check Kuota
+      expect(find.text('Kuota Bulan Ini'), findsOneWidget);
 
       // Check Transaction List
       expect(find.text('Transaksi'), findsOneWidget);

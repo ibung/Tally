@@ -7,35 +7,37 @@ class WalletRepository {
   WalletRepository({DatabaseHelper? db})
       : _db = db ?? DatabaseHelper.instance;
 
+  /// Ekspresi SQL saldo wallet (alias `w`), dihitung dalam satu query.
+  /// Tiap subquery memakai satu placeholder tanggal jika [withDate] true.
+  static String _balanceSql({required bool withDate}) {
+    final d = withDate ? ' AND local_date <= ?' : '';
+    String sum(String col, String type) =>
+        "COALESCE((SELECT SUM(amount) FROM transactions WHERE $col = w.id AND type = '$type'$d), 0)";
+    return '(w.opening_balance + ${sum('wallet_id', 'income')} - ${sum('wallet_id', 'expense')}'
+        " + ${sum('destination_wallet_id', 'transfer')} - ${sum('source_wallet_id', 'transfer')})";
+  }
+
   Future<List<WalletModel>> getAll({bool includeArchived = false}) async {
     final database = await _db.database;
-    final where = includeArchived ? null : 'is_archived = 0';
-    final maps = await database.query(
-      'wallets',
-      where: where,
-      orderBy: 'name ASC',
+    final where = includeArchived ? '' : 'WHERE w.is_archived = 0';
+    // Saldo dinamis tiap wallet (PRD Bab 7), satu query untuk semua wallet.
+    final maps = await database.rawQuery(
+      'SELECT w.*, ${_balanceSql(withDate: false)} AS balance '
+      'FROM wallets w $where ORDER BY w.name ASC',
     );
-
-    // Calculate dynamic balance for each wallet (PRD Bab 7)
-    final list = <WalletModel>[];
-    for (final map in maps) {
-      final walletId = map['id'] as String;
-      final balance = await getWalletBalance(walletId);
-      list.add(WalletModel.fromMap(map, calculatedBalance: balance));
-    }
-    return list;
+    return maps
+        .map((m) => WalletModel.fromMap(m, calculatedBalance: (m['balance'] as num).toInt()))
+        .toList();
   }
 
   Future<WalletModel?> getById(String id) async {
     final database = await _db.database;
-    final maps = await database.query(
-      'wallets',
-      where: 'id = ?',
-      whereArgs: [id],
+    final maps = await database.rawQuery(
+      'SELECT w.*, ${_balanceSql(withDate: false)} AS balance FROM wallets w WHERE w.id = ?',
+      [id],
     );
     if (maps.isEmpty) return null;
-    final balance = await getWalletBalance(id);
-    return WalletModel.fromMap(maps.first, calculatedBalance: balance);
+    return WalletModel.fromMap(maps.first, calculatedBalance: (maps.first['balance'] as num).toInt());
   }
 
   Future<int> insert(WalletModel wallet) async {
@@ -68,53 +70,27 @@ class WalletRepository {
 
   Future<int> delete(String id) async {
     final database = await _db.database;
+    // Hapus transaksi yang terkait dengan wallet ini agar tidak menjadi data orphan
+    await database.delete(
+      'transactions',
+      where: 'wallet_id = ? OR source_wallet_id = ? OR destination_wallet_id = ?',
+      whereArgs: [id, id, id],
+    );
     return database.delete('wallets', where: 'id = ?', whereArgs: [id]);
   }
 
   /// Menghitung saldo wallet secara akurat sesuai PRD Bab 7:
   /// Saldo = saldo awal + pemasukan - pengeluaran + transfer masuk - transfer keluar
-  Future<int> getWalletBalance(String walletId) async {
+  /// Jika upToLocalDate diberikan, hanya memperhitungkan transaksi hingga tanggal tersebut.
+  Future<int> getWalletBalance(String walletId, {String? upToLocalDate}) async {
     final database = await _db.database;
-
-    // 1. Saldo awal
-    final walletMaps = await database.query(
-      'wallets',
-      columns: ['opening_balance'],
-      where: 'id = ?',
-      whereArgs: [walletId],
+    final withDate = upToLocalDate != null;
+    final rows = await database.rawQuery(
+      'SELECT ${_balanceSql(withDate: withDate)} AS balance FROM wallets w WHERE w.id = ?',
+      [if (withDate) ...List.filled(4, upToLocalDate), walletId],
     );
-    if (walletMaps.isEmpty) return 0;
-    final openingBalance = (walletMaps.first['opening_balance'] as num?)?.toInt() ?? 0;
-
-    // 2. Pemasukan (wallet_id = ?)
-    final incomeRes = await database.rawQuery('''
-      SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-      WHERE wallet_id = ? AND type = 'income'
-    ''', [walletId]);
-    final totalIncome = (incomeRes.first['total'] as num?)?.toInt() ?? 0;
-
-    // 3. Pengeluaran (wallet_id = ?)
-    final expenseRes = await database.rawQuery('''
-      SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-      WHERE wallet_id = ? AND type = 'expense'
-    ''', [walletId]);
-    final totalExpense = (expenseRes.first['total'] as num?)?.toInt() ?? 0;
-
-    // 4. Transfer Masuk (destination_wallet_id = ?)
-    final transferInRes = await database.rawQuery('''
-      SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-      WHERE destination_wallet_id = ? AND type = 'transfer'
-    ''', [walletId]);
-    final totalTransferIn = (transferInRes.first['total'] as num?)?.toInt() ?? 0;
-
-    // 5. Transfer Keluar (source_wallet_id = ?)
-    final transferOutRes = await database.rawQuery('''
-      SELECT COALESCE(SUM(amount), 0) as total FROM transactions
-      WHERE source_wallet_id = ? AND type = 'transfer'
-    ''', [walletId]);
-    final totalTransferOut = (transferOutRes.first['total'] as num?)?.toInt() ?? 0;
-
-    return openingBalance + totalIncome - totalExpense + totalTransferIn - totalTransferOut;
+    if (rows.isEmpty) return 0;
+    return (rows.first['balance'] as num).toInt();
   }
 
   /// Menghitung total saldo seluruh wallet aktif saat ini

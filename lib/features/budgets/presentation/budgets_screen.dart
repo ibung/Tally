@@ -15,6 +15,7 @@ class BudgetsScreen extends ConsumerStatefulWidget {
 
 class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
   bool _showInactive = false;
+  BudgetPeriod? _periodFilter; // null = Semua
 
   void _showBudgetOptions(BuildContext context, DailyBudgetModel budget) {
     showModalBottomSheet(
@@ -22,9 +23,9 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
       backgroundColor: Colors.transparent,
       builder: (ctx) => Container(
         padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
-        decoration: const BoxDecoration(
-          color: AppTheme.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        decoration: BoxDecoration(
+          color: AppTheme.cardBg(context),
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -35,7 +36,7 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                 width: 36,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: AppTheme.grey200,
+                  color: AppTheme.border(context),
                   borderRadius: BorderRadius.circular(2),
                 ),
               ),
@@ -43,19 +44,40 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
             const SizedBox(height: 16),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                budget.name,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.black,
-                ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      budget.name,
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                        color: AppTheme.textPrimary(context),
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: AppTheme.chipBg(context),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      budget.period.label,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary(context),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 12),
             ListTile(
-              leading: const Icon(Icons.edit_outlined, color: AppTheme.black),
-              title: const Text('Edit Kuota'),
+              leading: Icon(Icons.edit_outlined, color: AppTheme.textPrimary(context)),
+              title: Text('Edit Kuota', style: TextStyle(color: AppTheme.textPrimary(context))),
               onTap: () {
                 Navigator.pop(ctx);
                 BudgetFormSheet.show(context, budget: budget);
@@ -64,14 +86,17 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
             ListTile(
               leading: Icon(
                 budget.isActive ? Icons.pause_circle_outline : Icons.play_circle_outline,
-                color: AppTheme.black,
+                color: AppTheme.textPrimary(context),
               ),
-              title: Text(budget.isActive ? 'Nonaktifkan Kuota' : 'Aktifkan Kembali'),
+              title: Text(
+                budget.isActive ? 'Nonaktifkan Kuota' : 'Aktifkan Kembali',
+                style: TextStyle(color: AppTheme.textPrimary(context)),
+              ),
               subtitle: Text(
                 budget.isActive
                     ? 'Sembunyikan dari pilihan saat mencatat transaksi'
                     : 'Gunakan kembali kuota ini untuk pengeluaran',
-                style: const TextStyle(fontSize: 12, color: AppTheme.grey600),
+                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context)),
               ),
               onTap: () async {
                 Navigator.pop(ctx);
@@ -81,8 +106,8 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
               },
             ),
             ListTile(
-              leading: const Icon(Icons.delete_outline, color: AppTheme.black),
-              title: const Text('Hapus Kuota'),
+              leading: Icon(Icons.delete_outline, color: AppTheme.textPrimary(context)),
+              title: Text('Hapus Kuota', style: TextStyle(color: AppTheme.textPrimary(context))),
               onTap: () {
                 Navigator.pop(ctx);
                 _confirmDelete(context, budget);
@@ -98,23 +123,25 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.white,
-        title: const Text(
+        backgroundColor: AppTheme.cardBg(context),
+        title: Text(
           'Hapus Kuota?',
-          style: TextStyle(fontWeight: FontWeight.bold),
+          style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textPrimary(context)),
         ),
         content: Text(
-          'Yakin ingin menghapus kuota "${budget.name}"? Riwayat transaksi lama yang pernah menggunakan kuota ini akan tetap tersimpan.',
+          'Yakin ingin menghapus kuota "${budget.name}" (${budget.period.label})? Riwayat transaksi lama yang pernah menggunakan kuota ini akan tetap tersimpan.',
+          style: TextStyle(color: AppTheme.textSecondary(context)),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx),
+            style: TextButton.styleFrom(foregroundColor: AppTheme.textSecondary(context)),
             child: const Text('Batal'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.black,
-              foregroundColor: AppTheme.white,
+              backgroundColor: AppTheme.error(context),
+              foregroundColor: Colors.white,
             ),
             onPressed: () async {
               Navigator.pop(ctx);
@@ -127,20 +154,60 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
     );
   }
 
+  String _formatBudgetPeriodRange(DailyBudgetModel budget, DateTime activeDate) {
+    final start = DateTime.tryParse(budget.startDate);
+    final end = budget.endDate != null ? DateTime.tryParse(budget.endDate!) : null;
+
+    if (budget.isDaily) {
+      final relative = DateFormatter.formatRelative(activeDate);
+      if (relative == 'Hari ini' || relative == 'Kemarin' || relative == 'Besok') {
+        return '$relative • ${DateFormatter.formatDate(activeDate)}';
+      }
+      return DateFormatter.formatDate(activeDate);
+    }
+
+    if (start != null && end != null) {
+      return '${DateFormatter.formatDate(start)} - ${DateFormatter.formatDate(end)}';
+    } else if (start != null) {
+      return 'Mulai ${DateFormatter.formatDate(start)}';
+    }
+    return budget.period.label;
+  }
+
+  String? _getRemainingDaysBadge(DailyBudgetModel budget) {
+    if (budget.endDate == null) return null;
+    final end = DateTime.tryParse(budget.endDate!);
+    if (end == null) return null;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(end.year, end.month, end.day);
+    final diff = target.difference(today).inDays;
+
+    if (diff < 0) return 'Berakhir';
+    if (diff == 0) return 'Hari Terakhir';
+    return '$diff hari lagi';
+  }
+
+  IconData _getPeriodIcon(BudgetPeriod period) {
+    switch (period) {
+      case BudgetPeriod.daily:
+        return Icons.today_rounded;
+      case BudgetPeriod.monthly:
+        return Icons.calendar_month_rounded;
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final budgetsAsync = ref.watch(budgetsProvider);
-    final summary = ref.watch(dailyBudgetSummaryProvider);
-
-    final globalProgress = summary.totalLimit > 0
-        ? (summary.totalSpent / summary.totalLimit).clamp(0.0, 1.0)
-        : 0.0;
+    final activeDate = ref.watch(selectedDateForBudgetsProvider);
 
     return Scaffold(
-      backgroundColor: AppTheme.white,
+      backgroundColor: AppTheme.bg(context),
       body: RefreshIndicator(
-        color: AppTheme.black,
-        backgroundColor: AppTheme.white,
+        color: AppTheme.textPrimary(context),
+        backgroundColor: AppTheme.cardBg(context),
         onRefresh: () => ref.read(budgetsProvider.notifier).refresh(),
         child: CustomScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
@@ -151,104 +218,199 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    // Header Total Kuota Hero Card
-                    Container(
-                      padding: const EdgeInsets.all(22),
-                      decoration: BoxDecoration(
-                        color: AppTheme.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppTheme.black, width: 1.5),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x08000000),
-                            blurRadius: 10,
-                            offset: Offset(0, 4),
+                    // Dynamic Summary Card
+                    budgetsAsync.maybeWhen(
+                      data: (allBudgets) {
+                        final activeList = allBudgets.where((b) {
+                          if (!b.isActive) return false;
+                          if (_periodFilter != null && b.period != _periodFilter) return false;
+                          return true;
+                        }).toList();
+
+                        // Ringkasan dihitung untuk 1 bulan kalender penuh dari tanggal acuan
+                        final summary = BudgetMonthSummary.from(activeList, activeDate);
+                        final totalLimit = summary.totalLimit;
+                        final totalSpent = summary.totalSpent;
+                        final remaining = summary.remaining;
+                        final progress = totalLimit > 0
+                            ? (totalSpent / totalLimit).clamp(0.0, 1.0)
+                            : 0.0;
+                        // Perkiraan sisa akhir bulan hanya untuk semua kuota di bulan berjalan
+                        final now = DateTime.now();
+                        final isCurrentMonth =
+                            activeDate.year == now.year && activeDate.month == now.month;
+                        final monthEndEstimate = _periodFilter == null && isCurrentMonth
+                            ? ref.watch(budgetMonthEndEstimateProvider)
+                            : null;
+                        final monthLabel = DateFormatter.formatMonthYear(activeDate);
+
+                        String headerTitle;
+                        if (_periodFilter == BudgetPeriod.daily) {
+                          headerTitle = 'Kuota Harian • $monthLabel';
+                        } else if (_periodFilter == BudgetPeriod.monthly) {
+                          headerTitle = 'Kuota Bulanan • $monthLabel';
+                        } else {
+                          headerTitle = 'Rencana Kuota • $monthLabel';
+                        }
+
+                        return Container(
+                          padding: const EdgeInsets.all(22),
+                          decoration: BoxDecoration(
+                            color: AppTheme.cardBg(context),
+                            borderRadius: BorderRadius.circular(20),
+                            border: Border.all(color: AppTheme.borderStrong(context), width: 1.5),
+                            boxShadow: [
+                              BoxShadow(
+                                color: AppTheme.isDark(context)
+                                    ? const Color(0x20000000)
+                                    : const Color(0x08000000),
+                                blurRadius: 10,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
                           ),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.pie_chart_outline_rounded,
+                                    size: 18,
+                                    color: AppTheme.textSecondary(context),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    headerTitle,
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                      color: AppTheme.textSecondary(context),
+                                      letterSpacing: 0.2,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                CurrencyFormatter.format(totalLimit),
+                                style: TextStyle(
+                                  fontSize: 28,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.textPrimary(context),
+                                  letterSpacing: -1,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+
+                              // Progress Bar
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: LinearProgressIndicator(
+                                  value: progress,
+                                  minHeight: 6,
+                                  backgroundColor: AppTheme.border(context),
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    AppTheme.textPrimary(context),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+
+                              // Sub info terpakai & sisa
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                children: [
+                                  Text(
+                                    'Terpakai: ${CurrencyFormatter.format(totalSpent)}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: AppTheme.textSecondary(context),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  Text(
+                                    remaining >= 0
+                                        ? 'Tabungan/Sisa: ${CurrencyFormatter.format(remaining)}'
+                                        : 'Defisit: ${CurrencyFormatter.format(remaining.abs())}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: AppTheme.textPrimary(context),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              if (monthEndEstimate != null) ...[
+                                const SizedBox(height: 14),
+                                _MonthEndEstimateBox(
+                                  estimate: monthEndEstimate,
+                                  pendingPlan: summary.pendingPlan,
+                                ),
+                              ],
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Icon(
+                                    Icons.savings_outlined,
+                                    size: 13,
+                                    color: AppTheme.textSecondary(context),
+                                  ),
+                                  const SizedBox(width: 5),
+                                  Expanded(
+                                    child: Text(
+                                      'Kelebihan kuota diambil dari Tabungan/Sisa • Reset 1 bulan sekali',
+                                      style: TextStyle(
+                                        fontSize: 10,
+                                        color: AppTheme.textSecondary(context),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                      orElse: () => const SizedBox.shrink(),
+                    ),
+                    const SizedBox(height: 20),
+
+                    // Period Filter Pills (Semua | Harian | Bulanan)
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
                         children: [
-                          const Row(
-                            children: [
-                              Icon(
-                                Icons.pie_chart_outline_rounded,
-                                size: 18,
-                                color: AppTheme.grey600,
-                              ),
-                              SizedBox(width: 8),
-                              Text(
-                                'Total Kuota Belanja Hari Ini',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  color: AppTheme.grey600,
-                                  letterSpacing: 0.2,
-                                ),
-                              ),
-                            ],
+                          _FilterChip(
+                            label: 'Semua',
+                            selected: _periodFilter == null,
+                            onTap: () => setState(() => _periodFilter = null),
                           ),
-                          const SizedBox(height: 10),
-                          Text(
-                            CurrencyFormatter.format(summary.totalLimit),
-                            style: const TextStyle(
-                              fontSize: 28,
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.black,
-                              letterSpacing: -1,
-                            ),
+                          const SizedBox(width: 8),
+                          _FilterChip(
+                            label: 'Harian',
+                            selected: _periodFilter == BudgetPeriod.daily,
+                            onTap: () => setState(() => _periodFilter = BudgetPeriod.daily),
                           ),
-                          const SizedBox(height: 14),
-
-                          // Progress Bar
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(4),
-                            child: LinearProgressIndicator(
-                              value: globalProgress,
-                              minHeight: 6,
-                              backgroundColor: AppTheme.grey200,
-                              valueColor: const AlwaysStoppedAnimation<Color>(AppTheme.black),
-                            ),
-                          ),
-                          const SizedBox(height: 12),
-
-                          // Sub info terpakai & sisa
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Terpakai: ${CurrencyFormatter.format(summary.totalSpent)}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppTheme.grey600,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              Text(
-                                summary.remaining >= 0
-                                    ? 'Sisa: ${CurrencyFormatter.format(summary.remaining)}'
-                                    : 'Lebih: ${CurrencyFormatter.format(summary.remaining.abs())}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
-                                  color: summary.remaining < 0 ? AppTheme.black : AppTheme.grey800,
-                                ),
-                              ),
-                            ],
+                          const SizedBox(width: 8),
+                          _FilterChip(
+                            label: 'Bulanan',
+                            selected: _periodFilter == BudgetPeriod.monthly,
+                            onTap: () => setState(() => _periodFilter = BudgetPeriod.monthly),
                           ),
                         ],
                       ),
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 14),
 
                     // Controls Header: Tab Aktif/Nonaktif & Tambah Kuota
                     Row(
                       children: [
-                        // Toggle Filter
+                        // Toggle Filter Aktif / Nonaktif
                         Container(
                           padding: const EdgeInsets.all(3),
                           decoration: BoxDecoration(
-                            color: AppTheme.grey100,
+                            color: AppTheme.chipBg(context),
                             borderRadius: BorderRadius.circular(10),
                           ),
                           child: Row(
@@ -274,23 +436,27 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                           borderRadius: BorderRadius.circular(10),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
+                              horizontal: 14,
                               vertical: 8,
                             ),
                             decoration: BoxDecoration(
-                              color: AppTheme.black,
+                              color: AppTheme.primaryButtonBg(context),
                               borderRadius: BorderRadius.circular(10),
                             ),
-                            child: const Row(
+                            child: Row(
                               children: [
-                                Icon(Icons.add_rounded, size: 16, color: AppTheme.white),
-                                SizedBox(width: 6),
+                                Icon(
+                                  Icons.add_rounded,
+                                  size: 16,
+                                  color: AppTheme.primaryButtonText(context),
+                                ),
+                                const SizedBox(width: 6),
                                 Text(
-                                  'Tambah',
+                                  'Tambah Kuota',
                                   style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.bold,
-                                    color: AppTheme.white,
+                                    color: AppTheme.primaryButtonText(context),
                                   ),
                                 ),
                               ],
@@ -306,61 +472,85 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
 
             // List Kuota
             budgetsAsync.when(
-              loading: () => const SliverFillRemaining(
+              loading: () => SliverFillRemaining(
                 child: Center(
                   child: CircularProgressIndicator(
-                    color: AppTheme.black,
+                    color: AppTheme.textPrimary(context),
                     strokeWidth: 2,
                   ),
                 ),
               ),
               error: (err, stack) => SliverFillRemaining(
                 child: Center(
-                  child: Text('Gagal memuat kuota: $err'),
+                  child: Text(
+                    'Gagal memuat kuota: $err',
+                    style: TextStyle(color: AppTheme.textSecondary(context)),
+                  ),
                 ),
               ),
               data: (budgets) {
-                final filtered = budgets
-                    .where((b) => b.isActive != _showInactive)
-                    .toList();
+                final filtered = budgets.where((b) {
+                  if (b.isActive == _showInactive) return false;
+                  if (_periodFilter != null && b.period != _periodFilter) return false;
+                  return true;
+                }).toList();
 
                 if (filtered.isEmpty) {
+                  String emptyTitle;
+                  String emptySubtitle;
+
+                  if (_showInactive) {
+                    emptyTitle = 'Tidak ada kuota nonaktif';
+                    emptySubtitle = 'Kuota yang dinonaktifkan akan muncul di sini';
+                  } else {
+                    if (_periodFilter == BudgetPeriod.monthly) {
+                      emptyTitle = 'Belum ada kuota bulanan';
+                      emptySubtitle = 'Buat kuota bulanan untuk membatasi pengeluaran per bulan berjalan';
+                    } else if (_periodFilter == BudgetPeriod.daily) {
+                      emptyTitle = 'Belum ada kuota harian';
+                      emptySubtitle = 'Buat batas kuota harian untuk membatasi pengeluaran per hari';
+                    } else {
+                      emptyTitle = 'Belum ada kuota belanja';
+                      emptySubtitle = 'Tambah kuota Harian atau Bulanan untuk mengontrol pengeluaran';
+                    }
+                  }
+
                   return SliverFillRemaining(
                     hasScrollBody: false,
                     child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _showInactive
-                                ? Icons.pause_circle_outline
-                                : Icons.pie_chart_outline_rounded,
-                            size: 48,
-                            color: AppTheme.grey400,
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            _showInactive
-                                ? 'Tidak ada kuota nonaktif'
-                                : 'Belum ada kuota harian',
-                            style: const TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.grey600,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _showInactive
+                                  ? Icons.pause_circle_outline
+                                  : Icons.pie_chart_outline_rounded,
+                              size: 48,
+                              color: AppTheme.textMuted(context),
                             ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            _showInactive
-                                ? 'Kuota yang dinonaktifkan akan muncul di sini'
-                                : 'Buat batas kuota harian (misal: Makan Rp50.000) untuk membatasi pengeluaran',
-                            style: const TextStyle(
-                              fontSize: 12,
-                              color: AppTheme.grey400,
+                            const SizedBox(height: 12),
+                            Text(
+                              emptyTitle,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.textSecondary(context),
+                              ),
+                              textAlign: TextAlign.center,
                             ),
-                            textAlign: TextAlign.center,
-                          ),
-                        ],
+                            const SizedBox(height: 6),
+                            Text(
+                              emptySubtitle,
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: AppTheme.textMuted(context),
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   );
@@ -372,16 +562,17 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                     delegate: SliverChildBuilderDelegate(
                       (context, index) {
                         final budget = filtered[index];
+                        final remainingBadge = _getRemainingDaysBadge(budget);
 
                         return Container(
                           margin: const EdgeInsets.only(bottom: 12),
                           decoration: BoxDecoration(
-                            color: AppTheme.white,
+                            color: AppTheme.cardBg(context),
                             borderRadius: BorderRadius.circular(16),
                             border: Border.all(
                               color: budget.isOverBudget
-                                  ? AppTheme.black
-                                  : AppTheme.grey200,
+                                  ? AppTheme.borderStrong(context)
+                                  : AppTheme.border(context),
                               width: budget.isOverBudget ? 1.5 : 1.0,
                             ),
                           ),
@@ -395,49 +586,80 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                                 children: [
                                   Row(
                                     children: [
-                                      // Icon
+                                      // Icon Periode
                                       Container(
                                         width: 40,
                                         height: 40,
                                         decoration: BoxDecoration(
-                                          color: AppTheme.grey100,
+                                          color: AppTheme.chipBg(context),
                                           borderRadius: BorderRadius.circular(10),
                                         ),
-                                        child: const Icon(
-                                          Icons.donut_small_rounded,
-                                          color: AppTheme.black,
+                                        child: Icon(
+                                          _getPeriodIcon(budget.period),
+                                          color: AppTheme.textPrimary(context),
                                           size: 20,
                                         ),
                                       ),
                                       const SizedBox(width: 12),
 
-                                      // Nama Kuota & Limit
+                                      // Nama Kuota & Rate
                                       Expanded(
                                         child: Column(
                                           crossAxisAlignment: CrossAxisAlignment.start,
                                           children: [
                                             Text(
                                               budget.name,
-                                              style: const TextStyle(
+                                              style: TextStyle(
                                                 fontSize: 15,
                                                 fontWeight: FontWeight.bold,
-                                                color: AppTheme.black,
+                                                color: AppTheme.textPrimary(context),
                                               ),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
                                             ),
                                             const SizedBox(height: 3),
-                                            Text(
-                                              '${CurrencyFormatter.format(budget.dailyLimit)} / hari',
-                                              style: const TextStyle(
-                                                fontSize: 12,
-                                                color: AppTheme.grey600,
-                                                fontWeight: FontWeight.w500,
-                                              ),
+                                            Row(
+                                              children: [
+                                                Text(
+                                                  budget.period.rateLabel.trim().isNotEmpty
+                                                      ? '${CurrencyFormatter.format(budget.dailyLimit)} ${budget.period.rateLabel.trim()}'
+                                                      : CurrencyFormatter.format(budget.dailyLimit),
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    color: AppTheme.textSecondary(context),
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(
+                                                    horizontal: 5,
+                                                    vertical: 1.5,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: AppTheme.subtleBg(context),
+                                                    borderRadius: BorderRadius.circular(4),
+                                                    border: Border.all(
+                                                      color: AppTheme.border(context),
+                                                      width: 0.8,
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    budget.period.label,
+                                                    style: TextStyle(
+                                                      fontSize: 9.5,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: AppTheme.textSecondary(context),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
                                             ),
                                           ],
                                         ),
                                       ),
 
-                                      // Over-Budget Warning Badge
+                                      // Over-Budget Warning / Remaining Days Badge
                                       if (budget.isOverBudget)
                                         Container(
                                           padding: const EdgeInsets.symmetric(
@@ -445,28 +667,69 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                                             vertical: 4,
                                           ),
                                           decoration: BoxDecoration(
-                                            color: AppTheme.black,
+                                            color: AppTheme.borderStrong(context),
                                             borderRadius: BorderRadius.circular(6),
                                           ),
-                                          child: const Text(
-                                            'LEBIH KUOTA',
+                                          child: Text(
+                                            'DITUTUP TABUNGAN',
                                             style: TextStyle(
                                               fontSize: 9,
                                               fontWeight: FontWeight.w800,
-                                              color: AppTheme.white,
+                                              color: AppTheme.primaryButtonText(context),
                                               letterSpacing: 0.5,
+                                            ),
+                                          ),
+                                        )
+                                      else if (remainingBadge != null)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 7,
+                                            vertical: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.subtleBg(context),
+                                            borderRadius: BorderRadius.circular(6),
+                                            border: Border.all(color: AppTheme.border(context)),
+                                          ),
+                                          child: Text(
+                                            remainingBadge,
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.w600,
+                                              color: AppTheme.textSecondary(context),
                                             ),
                                           ),
                                         ),
                                       const SizedBox(width: 4),
-                                      const Icon(
+                                      Icon(
                                         Icons.more_vert_rounded,
                                         size: 18,
-                                        color: AppTheme.grey400,
+                                        color: AppTheme.textMuted(context),
                                       ),
                                     ],
                                   ),
-                                  const SizedBox(height: 14),
+                                  const SizedBox(height: 10),
+
+                                  // Rentang Tanggal Subtitle
+                                  Row(
+                                    children: [
+                                      Icon(
+                                        Icons.schedule_rounded,
+                                        size: 13,
+                                        color: AppTheme.textSecondary(context),
+                                      ),
+                                      const SizedBox(width: 5),
+                                      Text(
+                                        _formatBudgetPeriodRange(budget, activeDate),
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: AppTheme.textSecondary(context),
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 12),
 
                                   // Progress Bar
                                   ClipRRect(
@@ -474,9 +737,9 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                                     child: LinearProgressIndicator(
                                       value: budget.percentage,
                                       minHeight: 5,
-                                      backgroundColor: AppTheme.grey200,
-                                      valueColor: const AlwaysStoppedAnimation<Color>(
-                                        AppTheme.black,
+                                      backgroundColor: AppTheme.border(context),
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        AppTheme.textPrimary(context),
                                       ),
                                     ),
                                   ),
@@ -488,21 +751,19 @@ class _BudgetsScreenState extends ConsumerState<BudgetsScreen> {
                                     children: [
                                       Text(
                                         'Terpakai: ${CurrencyFormatter.format(budget.spent)}',
-                                        style: const TextStyle(
+                                        style: TextStyle(
                                           fontSize: 12,
-                                          color: AppTheme.grey600,
+                                          color: AppTheme.textSecondary(context),
                                         ),
                                       ),
                                       Text(
                                         budget.remaining >= 0
                                             ? 'Sisa: ${CurrencyFormatter.format(budget.remaining)}'
-                                            : 'Over: ${CurrencyFormatter.format(budget.remaining.abs())}',
+                                            : 'Ambil Tabungan: ${CurrencyFormatter.format(budget.remaining.abs())}',
                                         style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w700,
-                                          color: budget.isOverBudget
-                                              ? AppTheme.black
-                                              : AppTheme.grey800,
+                                          color: AppTheme.textPrimary(context),
                                         ),
                                       ),
                                     ],
@@ -540,19 +801,22 @@ class _FilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 150),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
         decoration: BoxDecoration(
-          color: selected ? AppTheme.white : Colors.transparent,
+          color: selected ? AppTheme.cardBg(context) : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
           boxShadow: selected
-              ? const [
+              ? [
                   BoxShadow(
-                    color: Color(0x0A000000),
+                    color: AppTheme.isDark(context)
+                        ? const Color(0x30000000)
+                        : const Color(0x0A000000),
                     blurRadius: 4,
-                    offset: Offset(0, 1),
+                    offset: const Offset(0, 1),
                   ),
                 ]
               : null,
@@ -562,9 +826,70 @@ class _FilterChip extends StatelessWidget {
           style: TextStyle(
             fontSize: 12,
             fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-            color: selected ? AppTheme.black : AppTheme.grey600,
+            color: selected ? AppTheme.textPrimary(context) : AppTheme.textSecondary(context),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// Perkiraan uang tersisa di akhir bulan bila seluruh kuota terpakai sesuai rencana.
+class _MonthEndEstimateBox extends StatelessWidget {
+  final int estimate;
+  final int pendingPlan;
+
+  const _MonthEndEstimateBox({required this.estimate, required this.pendingPlan});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTheme.chipBg(context),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Icon(
+            Icons.event_available_rounded,
+            size: 18,
+            color: AppTheme.textPrimary(context),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Perkiraan sisa uang akhir bulan',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: AppTheme.textSecondary(context),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Total saldo dikurangi kuota belum terpakai ${CurrencyFormatter.format(pendingPlan)}',
+                  style: TextStyle(
+                    fontSize: 10,
+                    color: AppTheme.textMuted(context),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            CurrencyFormatter.format(estimate),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: AppTheme.textPrimary(context),
+            ),
+          ),
+        ],
       ),
     );
   }

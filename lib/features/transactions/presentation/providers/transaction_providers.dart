@@ -5,6 +5,7 @@ import 'package:tally/features/budgets/presentation/providers/budget_providers.d
 import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
 import 'package:tally/shared/models/transaction_model.dart';
 import 'package:tally/shared/repositories/transaction_repository.dart';
+import 'package:tally/core/services/drive_sync_service.dart';
 
 final transactionRepositoryProvider = Provider<TransactionRepository>((ref) {
   return TransactionRepository();
@@ -36,7 +37,6 @@ class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
   Future<void> refresh() async {
     final date = ref.read(selectedTransactionDateProvider);
     final localDate = DateFormatter.toLocalDate(date);
-    state = const AsyncValue.loading();
     state = await AsyncValue.guard(() => _fetchTransactions(localDate));
   }
 
@@ -78,6 +78,7 @@ class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
     ref.read(walletsProvider.notifier).refresh();
     ref.read(budgetsProvider.notifier).refresh();
     ref.read(transactionsVersionProvider.notifier).state++;
+    DriveSyncService.instance.triggerBackgroundSync();
   }
 
   Future<void> updateTransaction({
@@ -119,6 +120,7 @@ class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
     ref.read(walletsProvider.notifier).refresh();
     ref.read(budgetsProvider.notifier).refresh();
     ref.read(transactionsVersionProvider.notifier).state++;
+    DriveSyncService.instance.triggerBackgroundSync();
   }
 
   Future<void> deleteTransaction(String id) async {
@@ -130,6 +132,7 @@ class TransactionsNotifier extends AsyncNotifier<List<TransactionModel>> {
     ref.read(walletsProvider.notifier).refresh();
     ref.read(budgetsProvider.notifier).refresh();
     ref.read(transactionsVersionProvider.notifier).state++;
+    DriveSyncService.instance.triggerBackgroundSync();
   }
 }
 
@@ -145,14 +148,5 @@ final dailySummaryProvider = FutureProvider<({int income, int expense})>((ref) a
   final localDate = DateFormatter.toLocalDate(date);
   final repo = ref.read(transactionRepositoryProvider);
   return repo.getDailySummary(localDate);
-});
-
-/// Saldo Akhir Historis pada tanggal terpilih (PRD Bab 7)
-final historicalEndBalanceProvider = FutureProvider<int>((ref) async {
-  final date = ref.watch(selectedTransactionDateProvider);
-  ref.watch(transactionsProvider);
-  final localDate = DateFormatter.toLocalDate(date);
-  final repo = ref.read(transactionRepositoryProvider);
-  return repo.getHistoricalEndBalance(localDate);
 });
 

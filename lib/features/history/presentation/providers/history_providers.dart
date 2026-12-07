@@ -9,6 +9,8 @@ class HistoryFilterState {
   final String? walletId;
   final DateTime? startDate;
   final DateTime? endDate;
+  final String? categoryId;
+  final String? categoryName; // label chip filter kategori
 
   const HistoryFilterState({
     this.searchQuery,
@@ -16,6 +18,8 @@ class HistoryFilterState {
     this.walletId,
     this.startDate,
     this.endDate,
+    this.categoryId,
+    this.categoryName,
   });
 
   bool get hasActiveFilter =>
@@ -23,7 +27,8 @@ class HistoryFilterState {
       type != null ||
       walletId != null ||
       startDate != null ||
-      endDate != null;
+      endDate != null ||
+      categoryId != null;
 
   int get activeFilterCount {
     int count = 0;
@@ -31,6 +36,7 @@ class HistoryFilterState {
     if (type != null) count++;
     if (walletId != null) count++;
     if (startDate != null || endDate != null) count++;
+    if (categoryId != null) count++;
     return count;
   }
 
@@ -45,6 +51,9 @@ class HistoryFilterState {
     bool clearStartDate = false,
     DateTime? endDate,
     bool clearEndDate = false,
+    String? categoryId,
+    String? categoryName,
+    bool clearCategory = false,
   }) {
     return HistoryFilterState(
       searchQuery: clearSearch ? null : (searchQuery ?? this.searchQuery),
@@ -52,6 +61,8 @@ class HistoryFilterState {
       walletId: clearWallet ? null : (walletId ?? this.walletId),
       startDate: clearStartDate ? null : (startDate ?? this.startDate),
       endDate: clearEndDate ? null : (endDate ?? this.endDate),
+      categoryId: clearCategory ? null : (categoryId ?? this.categoryId),
+      categoryName: clearCategory ? null : (categoryName ?? this.categoryName),
     );
   }
 
@@ -83,6 +94,7 @@ class HistoryNotifier extends AsyncNotifier<List<TransactionModel>> {
       startDate: startDateStr,
       endDate: endDateStr,
       searchQuery: filter.searchQuery,
+      categoryId: filter.categoryId,
       limit: 300,
     );
   }
@@ -107,6 +119,7 @@ final historySummaryProvider =
   int expense = 0;
 
   for (final tx in transactions) {
+    if (tx.isCorrection) continue;
     if (tx.type == TransactionType.income) {
       income += tx.amount;
     } else if (tx.type == TransactionType.expense) {
