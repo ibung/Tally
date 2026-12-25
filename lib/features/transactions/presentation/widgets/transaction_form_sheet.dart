@@ -16,6 +16,11 @@ class TransactionFormSheet extends ConsumerStatefulWidget {
   final TransactionModel? initialTransaction;
   final DateTime? initialDate;
 
+  static int _openCount = 0;
+
+  /// Apakah form catat sedang tampil di mana pun dalam aplikasi
+  static bool get isOpen => _openCount > 0;
+
   const TransactionFormSheet({
     super.key,
     this.initialTransaction,
@@ -61,6 +66,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
   @override
   void initState() {
     super.initState();
+    TransactionFormSheet._openCount++;
     final tx = widget.initialTransaction;
 
     _selectedType = tx?.type ?? TransactionType.expense;
@@ -81,6 +87,7 @@ class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
 
   @override
   void dispose() {
+    TransactionFormSheet._openCount--;
     _amountController.dispose();
     _noteController.dispose();
     super.dispose();

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:tally/core/theme/app_theme.dart';
 import 'package:tally/core/theme/theme_provider.dart';
+import 'package:tally/features/reminders/presentation/widgets/reminder_sheet.dart';
 import 'package:tally/features/sync/presentation/providers/sync_providers.dart';
 import 'package:tally/features/sync/presentation/widgets/sync_account_sheet.dart';
 
@@ -64,27 +65,32 @@ class MainScaffold extends ConsumerWidget {
           elevation: 0,
           scrolledUnderElevation: 0,
           titleSpacing: 20,
-          title: Row(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Image.asset(
-                'assets/icons/tallyAppIconForeground.png',
-                height: 32,
-                fit: BoxFit.contain,
-                color: isDark ? AppTheme.white : null,
-              ),
-              const SizedBox(width: 10),
-              Text(
-                'Tally',
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.6,
-                  color: AppTheme.textPrimary(context),
+          // Mengecil sedikit kalau layar sempit atau teks diperbesar, supaya tombol tetap muat
+          title: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                Image.asset(
+                  'assets/icons/tallyAppIconForeground.png',
+                  height: 32,
+                  fit: BoxFit.contain,
+                  color: isDark ? AppTheme.white : null,
                 ),
-              ),
-            ],
+                const SizedBox(width: 10),
+                Text(
+                  'Tally',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.6,
+                    color: AppTheme.textPrimary(context),
+                  ),
+                ),
+              ],
+            ),
           ),
           actions: [
             IconButton(
@@ -99,6 +105,7 @@ class MainScaffold extends ConsumerWidget {
                 context.push('/reports');
               },
             ),
+            const ReminderBellButton(),
             Consumer(
               builder: (context, ref, _) {
                 final userAsync = ref.watch(googleUserProvider);
