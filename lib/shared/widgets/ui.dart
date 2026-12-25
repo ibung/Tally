@@ -515,6 +515,16 @@ class EmptyState extends StatelessWidget {
   }
 }
 
+/// Membuka lembar bawah di atas bilah tab, supaya tab tidak bisa diganti selama form terbuka.
+Future<T?> showAppSheet<T>(BuildContext context, {required WidgetBuilder builder}) =>
+    showModalBottomSheet<T>(
+      context: context,
+      useRootNavigator: true,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: builder,
+    );
+
 /// Kerangka lembar bawah: pegangan, judul, isi yang bisa digulir di atas
 /// keyboard, dan tombol utama yang selalu terlihat.
 class SheetFrame extends StatelessWidget {
@@ -525,6 +535,9 @@ class SheetFrame extends StatelessWidget {
   final Widget child;
   final Widget? footer;
 
+  /// Alasan gagal menyimpan. Tampil di atas tombol, karena SnackBar tertutup oleh lembar ini.
+  final String? error;
+
   const SheetFrame({
     super.key,
     required this.title,
@@ -533,6 +546,7 @@ class SheetFrame extends StatelessWidget {
     this.color,
     required this.child,
     this.footer,
+    this.error,
   });
 
   @override
@@ -605,6 +619,30 @@ class SheetFrame extends StatelessWidget {
                   child: child,
                 ),
               ),
+              if (error != null)
+                Semantics(
+                  liveRegion: true,
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                    decoration: BoxDecoration(
+                      color: AppTheme.tint(context, AppTheme.error(context)),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(Icons.error_outline_rounded, size: 18, color: AppTheme.error(context)),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            error!,
+                            style: TextStyle(fontSize: 13, height: 1.4, color: AppTheme.textPrimary(context)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               if (footer != null)
                 Padding(
                   padding: EdgeInsets.fromLTRB(
