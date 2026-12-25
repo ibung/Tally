@@ -1,20 +1,35 @@
-import 'package:sqflite/sqflite.dart';
+import 'dart:io';
+
 import 'package:path/path.dart';
+import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
+import 'database_merge.dart';
 
 class DatabaseHelper {
   DatabaseHelper._internal();
   static final DatabaseHelper instance = DatabaseHelper._internal();
 
-  static Database? _database;
+  static Future<Database>? _opening;
   static const _uuid = Uuid();
 
   static const _dbName = 'tally.db';
+
+  /// Sengaja tetap 3 di v2: tabel dan trigger sinkron dibuat di [_createSyncTables] tanpa
+  /// mengubah tabel lama, supaya HP yang masih memakai v1 tetap bisa membaca cadangannya.
   static const _dbVersion = 3;
 
-  Future<Database> get database async {
-    _database ??= await _initDatabase();
-    return _database!;
+  /// Satu proses buka dipakai bersama oleh semua pemanggil yang datang bersamaan.
+  Future<Database> get database {
+    final current = _opening;
+    if (current != null) return current;
+
+    final opening = _initDatabase();
+    _opening = opening;
+    // Gagal dibuka (mis. penyimpanan penuh): panggilan berikutnya mencoba lagi dari awal.
+    opening.then((_) {}, onError: (_) {
+      if (identical(_opening, opening)) _opening = null;
+    });
+    return opening;
   }
 
   Future<String> getDatabaseFilePath() async {
@@ -23,16 +38,12 @@ class DatabaseHelper {
   }
 
   Future<void> closeDatabase() async {
-    if (_database != null && _database!.isOpen) {
-      await _database!.close();
-      _database = null;
-    }
-  }
-
-  Future<Database> reopenDatabase() async {
-    await closeDatabase();
-    _database = await _initDatabase();
-    return _database!;
+    final opening = _opening;
+    _opening = null;
+    if (opening == null) return;
+    try {
+      await (await opening).close();
+    } catch (_) {}
   }
 
   Future<int> getTransactionCount() async {
@@ -41,111 +52,97 @@ class DatabaseHelper {
     return Sqflite.firstIntValue(result) ?? 0;
   }
 
-  Future<bool> isDatabaseEmpty() async {
-    final db = await database;
-    final txCount = Sqflite.firstIntValue(
-      await db.rawQuery('SELECT COUNT(*) as cnt FROM transactions'),
-    ) ?? 0;
-    final budgetCount = Sqflite.firstIntValue(
-      await db.rawQuery('SELECT COUNT(*) as cnt FROM daily_budgets'),
-    ) ?? 0;
-    final walletCount = Sqflite.firstIntValue(
-      await db.rawQuery('SELECT COUNT(*) as cnt FROM wallets'),
-    ) ?? 0;
-
-    // Database dianggap kosong jika belum ada transaksi, belum ada kuota, dan wallet <= 1 (default)
-    return txCount == 0 && budgetCount == 0 && walletCount <= 1;
+  /// True jika pengguna belum mengisi apa pun: hanya ada dompet dan kategori bawaan yang
+  /// belum pernah disentuh. Hanya dalam keadaan ini isi database boleh diganti isi cloud.
+  Future<bool> isPristine([DatabaseExecutor? executor]) async {
+    final db = executor ?? await database;
+    final rows = await db.rawQuery('''
+      SELECT
+        (SELECT COUNT(*) FROM transactions) + (SELECT COUNT(*) FROM daily_budgets)
+          + (SELECT COUNT(*) FROM deleted_records) AS filled,
+        (SELECT COUNT(*) FROM wallets) AS wallets,
+        (SELECT COUNT(*) FROM wallets
+          WHERE name = 'Tunai' AND opening_balance = 0 AND created_at = updated_at) AS seed_wallets,
+        (SELECT COUNT(*) FROM categories) AS categories,
+        (SELECT COUNT(*) FROM categories
+          WHERE created_at = updated_at AND created_at = (SELECT MIN(created_at) FROM wallets)) AS seed_categories
+    ''');
+    final r = rows.first;
+    return r['filled'] == 0 &&
+        r['wallets'] == 1 &&
+        r['seed_wallets'] == 1 &&
+        r['categories'] == _seedCategories.length &&
+        r['seed_categories'] == _seedCategories.length;
   }
 
-  /// Menggabungkan database eksternal (hasil unduh dari cloud) ke dalam database lokal.
-  /// Mencegah hilangnya data transaksi saat kedua HP memiliki perubahan bersamaan (smart merge).
-  Future<void> mergeExternalDatabase(String externalDbPath) async {
-    final externalDb = await openReadOnlyDatabase(externalDbPath);
-    try {
-      final localDb = await database;
-
-      await localDb.transaction((txn) async {
-        // 1. Wallets
-        final remoteWallets = await externalDb.query('wallets');
-        for (final row in remoteWallets) {
-          final id = row['id'];
-          if (id == null) continue;
-          final existing = await txn.query('wallets', where: 'id = ?', whereArgs: [id], limit: 1);
-          if (existing.isEmpty) {
-            await txn.insert('wallets', row);
-          } else {
-            final localUpdated = DateTime.tryParse(existing.first['updated_at']?.toString() ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
-            final remoteUpdated = DateTime.tryParse(row['updated_at']?.toString() ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
-            if (remoteUpdated.isAfter(localUpdated)) {
-              await txn.update('wallets', row, where: 'id = ?', whereArgs: [id]);
-            }
-          }
+  /// Memasukkan isi file cadangan ke database lokal dalam satu transaksi: berhasil semua atau
+  /// tidak berubah sama sekali. File database lokal tidak pernah ditimpa.
+  ///
+  /// [replace] membuang data lokal lebih dulu (tombol "Pulihkan"). Tanpa itu isinya digabung.
+  Future<MergeResult> importBackup(String path, {bool replace = false}) async {
+    final contents = await BackupContents.read(path);
+    final db = await database;
+    return db.transaction((txn) async {
+      final wipe = replace || await isPristine(txn);
+      if (wipe) {
+        for (final table in kDataTables.reversed) {
+          await txn.delete(table);
         }
+        await txn.delete('deleted_records');
+      }
+      final result = await mergeBackup(txn, contents, dedupe: !replace);
+      return wipe
+          ? MergeResult(localChanged: true, remoteBehind: result.remoteBehind, changeSeq: result.changeSeq)
+          : result;
+    });
+  }
 
-        // 2. Categories
-        final remoteCategories = await externalDb.query('categories');
-        for (final row in remoteCategories) {
-          final id = row['id'];
-          if (id == null) continue;
-          final existing = await txn.query('categories', where: 'id = ?', whereArgs: [id], limit: 1);
-          if (existing.isEmpty) {
-            await txn.insert('categories', row);
-          } else {
-            final localUpdated = DateTime.tryParse(existing.first['updated_at']?.toString() ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
-            final remoteUpdated = DateTime.tryParse(row['updated_at']?.toString() ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
-            if (remoteUpdated.isAfter(localUpdated)) {
-              await txn.update('categories', row, where: 'id = ?', whereArgs: [id]);
-            }
-          }
-        }
-
-        // 3. Daily Budgets
-        final remoteBudgets = await externalDb.query('daily_budgets');
-        for (final row in remoteBudgets) {
-          final id = row['id'];
-          if (id == null) continue;
-          final existing = await txn.query('daily_budgets', where: 'id = ?', whereArgs: [id], limit: 1);
-          if (existing.isEmpty) {
-            await txn.insert('daily_budgets', row);
-          } else {
-            final localUpdated = DateTime.tryParse(existing.first['updated_at']?.toString() ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
-            final remoteUpdated = DateTime.tryParse(row['updated_at']?.toString() ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
-            if (remoteUpdated.isAfter(localUpdated)) {
-              await txn.update('daily_budgets', row, where: 'id = ?', whereArgs: [id]);
-            }
-          }
-        }
-        // Cadangan dari versi lama bisa membawa kuota mingguan/bebas
-        await _convertLegacyBudgetPeriods(txn);
-
-        // 4. Transactions
-        final remoteTransactions = await externalDb.query('transactions');
-        for (final row in remoteTransactions) {
-          final id = row['id'];
-          if (id == null) continue;
-          final existing = await txn.query('transactions', where: 'id = ?', whereArgs: [id], limit: 1);
-          if (existing.isEmpty) {
-            await txn.insert('transactions', row);
-          } else {
-            final localUpdated = DateTime.tryParse(existing.first['updated_at']?.toString() ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
-            final remoteUpdated = DateTime.tryParse(row['updated_at']?.toString() ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
-            if (remoteUpdated.isAfter(localUpdated)) {
-              await txn.update('transactions', row, where: 'id = ?', whereArgs: [id]);
-            }
-          }
-        }
-      });
-    } finally {
-      await externalDb.close();
+  /// Salinan utuh file database untuk diunggah, beserta nomor perubahan yang tercakup di dalamnya.
+  /// Dibaca di dalam transaksi eksklusif supaya tidak ada tulisan yang masuk di tengah jalan.
+  Future<({List<int> bytes, int changeSeq})> snapshot() async {
+    final db = await database;
+    final wal = File('${db.path}-wal');
+    for (var attempt = 0; attempt < 10; attempt++) {
+      try {
+        await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      } catch (_) {
+        // Tidak dalam mode WAL.
+      }
+      final copy = await db.transaction((txn) async {
+        // Tulisan yang masih di WAL belum ada di file utama: ulangi checkpoint.
+        if (await wal.exists() && await wal.length() > 0) return null;
+        return (bytes: await File(db.path).readAsBytes() as List<int>, changeSeq: await readChangeSeq(txn));
+      }, exclusive: true);
+      if (copy != null) return copy;
     }
+    throw StateError('Database sedang sibuk, salinan tidak bisa dibuat.');
+  }
+
+  Future<int> getChangeSeq() async => readChangeSeq(await database);
+
+  /// Status sinkron disimpan di database yang sama dengan datanya, jadi keduanya selalu cocok
+  /// walau aplikasi mati mendadak atau dipulihkan dari cadangan Android.
+  Future<Map<String, String>> readSyncState() async {
+    final rows = await (await database).query('sync_state', where: "key != 'change_seq'");
+    return {for (final r in rows) r['key'] as String: '${r['value']}'};
+  }
+
+  /// Nilai null menghapus kuncinya.
+  Future<void> writeSyncState(Map<String, String?> values) async {
+    final batch = (await database).batch();
+    for (final MapEntry(:key, :value) in values.entries) {
+      if (value == null) {
+        batch.delete('sync_state', where: 'key = ?', whereArgs: [key]);
+      } else {
+        batch.insert('sync_state', {'key': key, 'value': value}, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+    }
+    await batch.commit(noResult: true);
   }
 
   Future<Database> _initDatabase() async {
-    final dbPath = await getDatabasesPath();
-    final path = join(dbPath, _dbName);
-
     return await openDatabase(
-      path,
+      await getDatabaseFilePath(),
       version: _dbVersion,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
@@ -153,6 +150,8 @@ class DatabaseHelper {
       onCreate: _onCreate,
       onUpgrade: _onUpgrade,
       onOpen: (db) async {
+        await _createSyncTables(db);
+
         // Bersihkan transaksi orphan dari wallet yang sudah tidak ada
         await db.execute('''
           DELETE FROM transactions 
@@ -168,41 +167,46 @@ class DatabaseHelper {
           await db.execute("ALTER TABLE daily_budgets ADD COLUMN period TEXT NOT NULL DEFAULT 'daily'");
         }
 
-        await _convertLegacyBudgetPeriods(db);
+        await normalizeLegacyRows(db);
       },
     );
   }
 
-  /// Periode kuota 'weekly' & 'custom' (Bebas) sudah dihapus dari aplikasi.
-  /// Kuota lama dikonversi menjadi harian: limit dibagi durasi siklus (mingguan 7 hari,
-  /// bebas = rentang tanggalnya), dibulatkan ke atas per Rp 1.000.
-  static Future<void> _convertLegacyBudgetPeriods(DatabaseExecutor db) async {
-    final rows = await db.query(
-      'daily_budgets',
-      columns: ['id', 'daily_limit', 'start_date', 'end_date', 'period'],
-      where: "period IN ('weekly', 'custom')",
-    );
-    if (rows.isEmpty) return;
+  /// Trigger mencatat setiap penghapusan dan menaikkan nomor perubahan, dari jalur mana pun
+  /// data ditulis. Dibuat setelah data bawaan diisi, jadi data bawaan tidak terhitung perubahan.
+  static Future<void> _createSyncTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS deleted_records (
+        table_name TEXT NOT NULL,
+        record_id TEXT NOT NULL,
+        deleted_at TEXT NOT NULL,
+        replaced_by TEXT,
+        PRIMARY KEY (table_name, record_id)
+      )
+    ''');
+    await db.execute('CREATE TABLE IF NOT EXISTS sync_state (key TEXT PRIMARY KEY, value)');
+    await db.execute("INSERT OR IGNORE INTO sync_state (key, value) VALUES ('change_seq', 0)");
 
-    final now = DateTime.now().toIso8601String();
-    for (final row in rows) {
-      var days = 7;
-      if (row['period'] == 'custom') {
-        final start = DateTime.tryParse(row['start_date']?.toString() ?? '');
-        final end = DateTime.tryParse(row['end_date']?.toString() ?? '');
-        days = (start != null && end != null && !end.isBefore(start))
-            ? end.difference(start).inDays + 1
-            : 1;
-      }
-      final limit = (row['daily_limit'] as num?)?.toInt() ?? 0;
-      final perDay = limit <= 0 ? 0 : ((limit + days * 1000 - 1) ~/ (days * 1000)) * 1000;
-
-      await db.update(
-        'daily_budgets',
-        {'period': 'daily', 'daily_limit': perDay, 'end_date': null, 'updated_at': now},
-        where: 'id = ?',
-        whereArgs: [row['id']],
-      );
+    const bump = "UPDATE sync_state SET value = value + 1 WHERE key = 'change_seq';";
+    for (final table in kDataTables) {
+      await db.execute('''
+        CREATE TRIGGER IF NOT EXISTS trg_${table}_inserted AFTER INSERT ON $table BEGIN
+          DELETE FROM deleted_records WHERE table_name = '$table' AND record_id = NEW.id;
+          $bump
+        END
+      ''');
+      await db.execute('''
+        CREATE TRIGGER IF NOT EXISTS trg_${table}_updated AFTER UPDATE ON $table BEGIN
+          $bump
+        END
+      ''');
+      await db.execute('''
+        CREATE TRIGGER IF NOT EXISTS trg_${table}_deleted AFTER DELETE ON $table BEGIN
+          INSERT OR IGNORE INTO deleted_records (table_name, record_id, deleted_at)
+            VALUES ('$table', OLD.id, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'));
+          $bump
+        END
+      ''');
     }
   }
 
@@ -315,8 +319,26 @@ class DatabaseHelper {
     }
   }
 
+  static const _seedCategories = [
+    // Expense categories
+    {'name': 'Makanan & Minuman', 'icon': 'food', 'type': 'expense'},
+    {'name': 'Transportasi', 'icon': 'transport', 'type': 'expense'},
+    {'name': 'Belanja', 'icon': 'shopping', 'type': 'expense'},
+    {'name': 'Tagihan & Utilitas', 'icon': 'bill', 'type': 'expense'},
+    {'name': 'Hiburan', 'icon': 'entertainment', 'type': 'expense'},
+    {'name': 'Kesehatan', 'icon': 'health', 'type': 'expense'},
+    {'name': 'Pendidikan', 'icon': 'education', 'type': 'expense'},
+    {'name': 'Lainnya', 'icon': 'other', 'type': 'expense'},
+    // Income categories
+    {'name': 'Gaji', 'icon': 'salary', 'type': 'income'},
+    {'name': 'Freelance', 'icon': 'freelance', 'type': 'income'},
+    {'name': 'Investasi', 'icon': 'investment', 'type': 'income'},
+    {'name': 'Bonus / Hadiah', 'icon': 'gift', 'type': 'income'},
+    {'name': 'Lainnya', 'icon': 'other', 'type': 'income'},
+  ];
+
   Future<void> _seedDefaultData(Database db) async {
-    final now = DateTime.now().toIso8601String();
+    final now = DateTime.now().toUtc().toIso8601String();
 
     // Default Wallet: Tunai
     await db.insert('wallets', {
@@ -331,26 +353,7 @@ class DatabaseHelper {
       'updated_at': now,
     });
 
-    // Default Categories (Monokrom / Netral)
-    final categories = [
-      // Expense categories
-      {'name': 'Makanan & Minuman', 'icon': 'food', 'type': 'expense'},
-      {'name': 'Transportasi', 'icon': 'transport', 'type': 'expense'},
-      {'name': 'Belanja', 'icon': 'shopping', 'type': 'expense'},
-      {'name': 'Tagihan & Utilitas', 'icon': 'bill', 'type': 'expense'},
-      {'name': 'Hiburan', 'icon': 'entertainment', 'type': 'expense'},
-      {'name': 'Kesehatan', 'icon': 'health', 'type': 'expense'},
-      {'name': 'Pendidikan', 'icon': 'education', 'type': 'expense'},
-      {'name': 'Lainnya', 'icon': 'other', 'type': 'expense'},
-      // Income categories
-      {'name': 'Gaji', 'icon': 'salary', 'type': 'income'},
-      {'name': 'Freelance', 'icon': 'freelance', 'type': 'income'},
-      {'name': 'Investasi', 'icon': 'investment', 'type': 'income'},
-      {'name': 'Bonus / Hadiah', 'icon': 'gift', 'type': 'income'},
-      {'name': 'Lainnya', 'icon': 'other', 'type': 'income'},
-    ];
-
-    for (final cat in categories) {
+    for (final cat in _seedCategories) {
       await db.insert('categories', {
         'id': _uuid.v4(),
         'name': cat['name']!,

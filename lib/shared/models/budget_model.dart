@@ -1,3 +1,7 @@
+import 'dart:math' as math;
+
+import 'package:tally/core/utils/formatters.dart';
+
 enum BudgetPeriod {
   daily('daily', 'Harian', '/ hari'),
   monthly('monthly', 'Bulanan', '/ bulan');
@@ -35,6 +39,9 @@ class DailyBudgetModel {
   /// Total pengeluaran kuota ini selama bulan kalender dari tanggal acuan.
   final int monthSpent;
 
+  /// Jatah harian yang sudah terpakai sejak tanggal acuan s/d akhir bulan.
+  final int usedAhead;
+
   const DailyBudgetModel({
     required this.id,
     required this.name,
@@ -49,6 +56,7 @@ class DailyBudgetModel {
     required this.updatedAt,
     this.spent = 0,
     this.monthSpent = 0,
+    this.usedAhead = 0,
   });
 
   int get limit => dailyLimit;
@@ -80,6 +88,19 @@ class DailyBudgetModel {
     }
   }
 
+  /// Bagian rencana yang masih akan dipakai mulai [today] s/d akhir bulannya. Jatah hari yang
+  /// sudah lewat tidak dihitung lagi, dan hasilnya tidak pernah melebihi sisa rencana bulan itu.
+  int pendingFrom(DateTime today) {
+    final planLeft = math.max(0, planForMonth(today) - monthSpent);
+    if (isMonthly) return planLeft;
+
+    final day = DateTime(today.year, today.month, today.day);
+    final base = DateTime.tryParse(baseStartDate ?? startDate);
+    final from = base != null && base.isAfter(day) ? base : day;
+    final daysLeft = DateTime(today.year, today.month + 1, 0).day - from.day + 1;
+    return math.min(planLeft, math.max(0, dailyLimit * daysLeft - usedAhead));
+  }
+
   DailyBudgetModel copyWith({
     String? id,
     String? name,
@@ -94,6 +115,7 @@ class DailyBudgetModel {
     DateTime? updatedAt,
     int? spent,
     int? monthSpent,
+    int? usedAhead,
   }) {
     return DailyBudgetModel(
       id: id ?? this.id,
@@ -109,63 +131,26 @@ class DailyBudgetModel {
       updatedAt: updatedAt ?? this.updatedAt,
       spent: spent ?? this.spent,
       monthSpent: monthSpent ?? this.monthSpent,
+      usedAhead: usedAhead ?? this.usedAhead,
     );
   }
 
-  /// Menghitung siklus aktif kuota untuk tanggal target tertentu (targetDate).
-  /// - Harian: siklus per hari targetDate.
-  /// - Bulanan: berulang setiap bulan (tanggal 1 s/d akhir bulan, atau tanggal gajian).
+  /// Siklus aktif kuota pada [targetDate]. Harian: hari itu saja. Bulanan: selalu tanggal 1 s/d
+  /// akhir bulan, kapan pun kuotanya dibuat.
   static ({DateTime startDate, DateTime? endDate}) calculateActiveCycle({
     required BudgetPeriod period,
-    required DateTime baseStartDate,
-    DateTime? baseEndDate,
     required DateTime targetDate,
-  }) {
-    final target = DateTime(targetDate.year, targetDate.month, targetDate.day);
-    final baseStart = DateTime(baseStartDate.year, baseStartDate.month, baseStartDate.day);
-
-    switch (period) {
-      case BudgetPeriod.daily:
-        return (startDate: target, endDate: null);
-
-      case BudgetPeriod.monthly:
-        if (baseStart.day == 1) {
-          final cycleStart = DateTime(target.year, target.month, 1);
-          final cycleEnd = DateTime(target.year, target.month + 1, 0);
-          return (startDate: cycleStart, endDate: cycleEnd);
-        } else {
-          final day = baseStart.day;
-          if (target.day >= day) {
-            final cycleStart = DateTime(target.year, target.month, day);
-            final nextMonthLastDay = DateTime(target.year, target.month + 2, 0).day;
-            final endDay = (day - 1).clamp(1, nextMonthLastDay);
-            final cycleEnd = DateTime(target.year, target.month + 1, endDay);
-            return (startDate: cycleStart, endDate: cycleEnd);
-          } else {
-            final prevMonthLastDay = DateTime(target.year, target.month, 0).day;
-            final startDay = day.clamp(1, prevMonthLastDay);
-            final cycleStart = DateTime(target.year, target.month - 1, startDay);
-            final currentMonthLastDay = DateTime(target.year, target.month + 1, 0).day;
-            final endDay = (day - 1).clamp(1, currentMonthLastDay);
-            final cycleEnd = DateTime(target.year, target.month, endDay);
-            return (startDate: cycleStart, endDate: cycleEnd);
-          }
-        }
-    }
-  }
-
-  ({DateTime startDate, DateTime? endDate}) getActiveCycle(DateTime targetDate) {
-    final effectiveBaseStart = DateTime.tryParse(baseStartDate ?? startDate) ?? targetDate;
-    final effectiveBaseEnd = (baseEndDate ?? endDate) != null
-        ? DateTime.tryParse((baseEndDate ?? endDate)!)
-        : null;
-    return calculateActiveCycle(
-      period: period,
-      baseStartDate: effectiveBaseStart,
-      baseEndDate: effectiveBaseEnd,
-      targetDate: targetDate,
-    );
-  }
+  }) =>
+      switch (period) {
+        BudgetPeriod.daily => (
+            startDate: DateTime(targetDate.year, targetDate.month, targetDate.day),
+            endDate: null,
+          ),
+        BudgetPeriod.monthly => (
+            startDate: DateTime(targetDate.year, targetDate.month, 1),
+            endDate: DateTime(targetDate.year, targetDate.month + 1, 0),
+          ),
+      };
 
   factory DailyBudgetModel.fromMap(
     Map<String, dynamic> map, {
@@ -180,19 +165,9 @@ class DailyBudgetModel {
     String? effectiveEnd = rawEnd;
 
     if (forDate != null) {
-      final baseStart = DateTime.tryParse(rawStart) ?? forDate;
-      final baseEnd = rawEnd != null ? DateTime.tryParse(rawEnd) : null;
-      final cycle = calculateActiveCycle(
-        period: period,
-        baseStartDate: baseStart,
-        baseEndDate: baseEnd,
-        targetDate: forDate,
-      );
-      effectiveStart =
-          '${cycle.startDate.year.toString().padLeft(4, '0')}-${cycle.startDate.month.toString().padLeft(2, '0')}-${cycle.startDate.day.toString().padLeft(2, '0')}';
-      effectiveEnd = cycle.endDate != null
-          ? '${cycle.endDate!.year.toString().padLeft(4, '0')}-${cycle.endDate!.month.toString().padLeft(2, '0')}-${cycle.endDate!.day.toString().padLeft(2, '0')}'
-          : null;
+      final cycle = calculateActiveCycle(period: period, targetDate: forDate);
+      effectiveStart = DateFormatter.toLocalDate(cycle.startDate);
+      effectiveEnd = cycle.endDate == null ? null : DateFormatter.toLocalDate(cycle.endDate!);
     }
 
     return DailyBudgetModel(
@@ -205,8 +180,8 @@ class DailyBudgetModel {
       baseEndDate: rawEnd,
       period: period,
       isActive: (map['is_active'] as int?) != 0,
-      createdAt: DateTime.parse(map['created_at'] as String),
-      updatedAt: DateTime.parse(map['updated_at'] as String),
+      createdAt: DateTime.parse(map['created_at'] as String).toLocal(),
+      updatedAt: DateTime.parse(map['updated_at'] as String).toLocal(),
       spent: calculatedSpent ?? (map['spent'] as num?)?.toInt() ?? 0,
     );
   }
@@ -220,8 +195,8 @@ class DailyBudgetModel {
       'end_date': baseEndDate ?? endDate,
       'period': period.value,
       'is_active': isActive ? 1 : 0,
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
     };
   }
 }

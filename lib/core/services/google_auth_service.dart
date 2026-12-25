@@ -22,6 +22,7 @@ class GoogleAuthService {
 
   bool _initialized = false;
   GoogleSignInAccount? _currentUser;
+  String? _accessToken;
   final _userStreamController = StreamController<GoogleSignInAccount?>.broadcast();
 
   Stream<GoogleSignInAccount?> get authStateChanges => _userStreamController.stream;
@@ -45,6 +46,8 @@ class GoogleAuthService {
           _clearCachedUser();
           _userStreamController.add(null);
         }
+      }, onError: (Object _) {
+        // Login senyap yang gagal tidak mengubah akun tersimpan; sinkron berikutnya yang melapor.
       });
     } catch (_) {
       // Ignored for offline mode
@@ -69,9 +72,7 @@ class GoogleAuthService {
         final authz = await _currentUser!.authorizationClient.authorizationForScopes(
           [drive.DriveApi.driveAppdataScope],
         );
-        if (authz != null) {
-          return authz.authClient(scopes: [drive.DriveApi.driveAppdataScope]);
-        }
+        if (authz != null) return _clientFrom(authz);
       } catch (_) {}
     }
 
@@ -92,8 +93,7 @@ class GoogleAuthService {
         );
 
         if (tokenData != null && tokenData.accessToken.isNotEmpty) {
-          final authz = GoogleSignInClientAuthorization(accessToken: tokenData.accessToken);
-          return authz.authClient(scopes: [drive.DriveApi.driveAppdataScope]);
+          return _clientFrom(GoogleSignInClientAuthorization(accessToken: tokenData.accessToken));
         }
       } catch (_) {}
     }
@@ -103,19 +103,17 @@ class GoogleAuthService {
     if (interactive) {
       if (_currentUser != null) {
         try {
-          final authz = await _currentUser!.authorizationClient.authorizeScopes(
+          return _clientFrom(await _currentUser!.authorizationClient.authorizeScopes(
             [drive.DriveApi.driveAppdataScope],
-          );
-          return authz.authClient(scopes: [drive.DriveApi.driveAppdataScope]);
+          ));
         } catch (_) {}
       } else {
         final account = await signIn();
         if (account != null) {
           try {
-            final authz = await account.authorizationClient.authorizeScopes(
+            return _clientFrom(await account.authorizationClient.authorizeScopes(
               [drive.DriveApi.driveAppdataScope],
-            );
-            return authz.authClient(scopes: [drive.DriveApi.driveAppdataScope]);
+            ));
           } catch (_) {}
         }
       }
@@ -124,12 +122,21 @@ class GoogleAuthService {
     return null;
   }
 
-  Future<GoogleSignInAccount?> ensureAuthenticated({bool interactive = false}) async {
-    if (_currentUser != null) return _currentUser;
-    if (interactive) {
-      return signIn();
-    }
-    return null;
+  http.Client _clientFrom(GoogleSignInClientAuthorization authorization) {
+    _accessToken = authorization.accessToken;
+    return authorization.authClient(scopes: [drive.DriveApi.driveAppdataScope]);
+  }
+
+  /// Membuang token yang sudah ditolak Google, supaya permintaan berikutnya mendapat token baru.
+  Future<void> discardAccessToken() async {
+    final token = _accessToken;
+    _accessToken = null;
+    if (token == null) return;
+    try {
+      await GoogleSignInPlatform.instance.clearAuthorizationToken(
+        ClearAuthorizationTokenParams(accessToken: token),
+      );
+    } catch (_) {}
   }
 
   Future<GoogleSignInAccount?> signIn() async {
@@ -145,8 +152,7 @@ class GoogleAuthService {
       // Otorisasi Drive scope sekali di awal saat user login interaktif
       try {
         final authz = await account.authorizationClient.authorizeScopes([drive.DriveApi.driveAppdataScope]);
-        final client = authz.authClient(scopes: [drive.DriveApi.driveAppdataScope]);
-        DriveSyncService.instance.setCachedDriveClient(client);
+        DriveSyncService.instance.setCachedDriveClient(_clientFrom(authz));
       } catch (_) {
         DriveSyncService.instance.invalidateCachedDriveApi();
       }
@@ -162,7 +168,8 @@ class GoogleAuthService {
       await GoogleSignIn.instance.signOut();
     } catch (_) {}
     _currentUser = null;
-    DriveSyncService.instance.invalidateCachedDriveApi();
+    _accessToken = null;
+    await DriveSyncService.instance.forgetRemote();
     await _clearCachedUser();
     _userStreamController.add(null);
   }
@@ -171,11 +178,9 @@ class GoogleAuthService {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setBool(_prefKeyIsLoggedIn, true);
     await prefs.setString(_prefKeyEmail, user.email);
-    if (user.displayName != null) {
-      await prefs.setString(_prefKeyName, user.displayName!);
-    }
-    if (user.photoUrl != null) {
-      await prefs.setString(_prefKeyPhoto, user.photoUrl!);
+    // Akun tanpa nama atau foto tidak boleh menampilkan milik akun sebelumnya.
+    for (final (key, value) in [(_prefKeyName, user.displayName), (_prefKeyPhoto, user.photoUrl)]) {
+      value == null ? await prefs.remove(key) : await prefs.setString(key, value);
     }
   }
 

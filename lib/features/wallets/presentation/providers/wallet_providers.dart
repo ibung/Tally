@@ -5,27 +5,21 @@ import 'package:tally/features/transactions/presentation/providers/transaction_p
 import 'package:tally/shared/models/transaction_model.dart';
 import 'package:tally/shared/models/wallet_model.dart';
 import 'package:tally/shared/repositories/wallet_repository.dart';
-import 'package:tally/core/services/drive_sync_service.dart';
+import 'package:tally/shared/providers/ledger.dart';
+import 'package:tally/shared/providers/today_provider.dart';
 
 final walletRepositoryProvider = Provider<WalletRepository>((ref) {
   return WalletRepository();
 });
 
-class WalletsNotifier extends AsyncNotifier<List<WalletModel>> {
+class WalletsNotifier extends AsyncNotifier<List<WalletModel>> with LedgerNotifier<List<WalletModel>> {
   static const _uuid = Uuid();
 
   @override
   Future<List<WalletModel>> build() async {
-    return _fetchWallets();
-  }
-
-  Future<List<WalletModel>> _fetchWallets({bool includeArchived = true}) async {
-    final repo = ref.read(walletRepositoryProvider);
-    return repo.getAll(includeArchived: includeArchived);
-  }
-
-  Future<void> refresh() async {
-    state = await AsyncValue.guard(() => _fetchWallets());
+    // Saldo dihitung sampai hari ini, jadi ikut berubah saat hari berganti.
+    ref.watch(todayProvider);
+    return ref.read(walletRepositoryProvider).getAll(includeArchived: true);
   }
 
   Future<void> createWallet({
@@ -51,83 +45,57 @@ class WalletsNotifier extends AsyncNotifier<List<WalletModel>> {
     );
 
     await repo.insert(wallet);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    await commitChange();
   }
 
+  /// [targetBalance] hanya diisi jika pengguna mengubah saldonya. Selisih dengan saldo saat ini
+  /// dicatat sebagai koreksi saldo hari ini.
   Future<void> updateWallet({
     required String id,
     required String name,
     required String type,
     int? targetBalance,
-    int? openingBalance,
     String? icon,
     String? color,
   }) async {
     final repo = ref.read(walletRepositoryProvider);
-    final current = await repo.getById(id) ?? state.valueOrNull?.firstWhere((w) => w.id == id);
-    if (current == null) return;
+    final current = await repo.getById(id);
+    if (current == null) throw const LedgerException('Dompet ini sudah dihapus di HP lain.');
 
-    // Koreksi saldo selalu dicatat hari ini: selisih antara saldo baru dan
-    // saldo dompet saat ini (sama dengan yang tampil di tab Dompet).
-    final newTarget = targetBalance ?? openingBalance;
-    if (newTarget != null) {
-      final balanceDiff = newTarget - await repo.getWalletBalance(id);
-      if (balanceDiff != 0) {
-        try {
-          final txRepo = ref.read(transactionRepositoryProvider);
-          final now = DateTime.now();
-
-          final correctionTx = TransactionModel(
+    final now = DateTime.now();
+    final diff = targetBalance == null ? 0 : targetBalance - await repo.getWalletBalance(id);
+    if (diff != 0) {
+      await ref.read(transactionRepositoryProvider).insert(TransactionModel(
             id: _uuid.v4(),
-            type: balanceDiff > 0 ? TransactionType.income : TransactionType.expense,
-            amount: balanceDiff.abs(),
+            type: diff > 0 ? TransactionType.income : TransactionType.expense,
+            amount: diff.abs(),
             walletId: id,
             occurredAt: now,
             localDate: DateFormatter.toLocalDate(now),
-            note: 'Koreksi Saldo',
+            note: TransactionModel.correctionNote,
             createdAt: now,
             updatedAt: now,
-          );
-
-          await txRepo.insert(correctionTx);
-          ref.read(transactionsVersionProvider.notifier).state++;
-        } catch (_) {
-          // Handled if transaction repo is unavailable (e.g. isolated unit tests)
-        }
-      }
+          ));
     }
 
-    final updated = current.copyWith(
+    await repo.update(current.copyWith(
       name: name.trim(),
       type: type,
-      openingBalance: openingBalance ?? current.openingBalance,
       icon: icon,
       color: color,
-      updatedAt: DateTime.now(),
-    );
-
-    await repo.update(updated);
-    await refresh();
-    try {
-      ref.invalidate(dailySummaryProvider);
-      ref.read(transactionsProvider.notifier).refresh();
-    } catch (_) {}
-    DriveSyncService.instance.triggerBackgroundSync();
+      updatedAt: now,
+    ));
+    await commitChange();
   }
 
   Future<void> toggleArchive(String id, bool archived) async {
-    final repo = ref.read(walletRepositoryProvider);
-    await repo.archive(id, archived: archived);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    await ref.read(walletRepositoryProvider).archive(id, archived: archived);
+    await commitChange();
   }
 
   Future<void> deleteWallet(String id) async {
-    final repo = ref.read(walletRepositoryProvider);
-    await repo.delete(id);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    await ref.read(walletRepositoryProvider).delete(id);
+    await commitChange();
   }
 }
 

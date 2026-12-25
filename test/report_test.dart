@@ -71,7 +71,7 @@ class _FakeTransactionRepository implements TransactionRepository {
     String? endDate,
     String? searchQuery,
     String? categoryId,
-    int limit = 100,
+    int limit = -1,
     int offset = 0,
   }) async {
     limits.add(limit);

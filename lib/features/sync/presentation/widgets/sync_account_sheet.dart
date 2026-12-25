@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/formatters.dart';
+import '../../../../core/services/drive_sync_service.dart';
 import '../../../../core/services/google_auth_service.dart';
 import '../providers/sync_providers.dart';
 
@@ -15,6 +16,16 @@ class SyncAccountSheet extends ConsumerWidget {
       backgroundColor: Colors.transparent,
       builder: (_) => const SyncAccountSheet(),
     );
+  }
+
+  /// Status sinkron otomatis yang sebenarnya, bukan sekadar status internet.
+  static (String, Color) _autoSyncStatus(SyncState s, bool isOnline) {
+    if (s.needsAccountChoice) return ('Menunggu pilihanmu', Colors.amber);
+    if (s.needsReconnect) return ('Perlu login ulang', Colors.redAccent);
+    if (s.error != null) return ('Gagal', Colors.redAccent);
+    if (!isOnline) return ('Tertunda (offline)', Colors.amber);
+    if (s.hasPending) return ('Ada yang belum dicadangkan', Colors.amber);
+    return ('Aktif', Colors.green);
   }
 
   @override
@@ -256,6 +267,7 @@ class SyncAccountSheet extends ConsumerWidget {
     final email = currentUser?.email ?? cachedUser?['email'] ?? 'Akun Google';
     final name = currentUser?.displayName ?? cachedUser?['name'] ?? 'Pengguna';
     final photoUrl = currentUser?.photoUrl ?? cachedUser?['photo'];
+    final (statusLabel, statusColor) = _autoSyncStatus(syncState, isOnline);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -360,9 +372,12 @@ class SyncAccountSheet extends ConsumerWidget {
                 children: [
                   Text('Cadangan di Google Drive', style: TextStyle(fontSize: 13, color: AppTheme.textSecondary(context))),
                   Text(
-                    syncState.remoteBackup?.exists == true
-                        ? 'Tersedia (${syncState.remoteBackup?.sizeBytes != null ? (syncState.remoteBackup!.sizeBytes! / 1024).toStringAsFixed(1) : '0'} KB)'
-                        : (syncState.isChecking ? 'Memeriksa...' : (isOnline ? 'Belum ada' : 'Tidak diketahui (Offline)')),
+                    switch (syncState.remoteBackup) {
+                      BackupInfo(exists: true, :final sizeBytes) =>
+                        sizeBytes == null ? 'Tersedia' : 'Tersedia (${(sizeBytes / 1024).toStringAsFixed(1)} KB)',
+                      BackupInfo(exists: false) => 'Belum ada',
+                      null => syncState.isChecking ? 'Memeriksa...' : 'Belum diketahui',
+                    },
                     style: TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w600,
@@ -396,17 +411,17 @@ class SyncAccountSheet extends ConsumerWidget {
                         width: 6,
                         height: 6,
                         decoration: BoxDecoration(
-                          color: isOnline ? Colors.green : Colors.amber,
+                          color: statusColor,
                           shape: BoxShape.circle,
                         ),
                       ),
                       const SizedBox(width: 6),
                       Text(
-                        isOnline ? 'Aktif di Latar Belakang' : 'Tertunda (Offline)',
+                        statusLabel,
                         style: TextStyle(
                           fontSize: 12,
                           fontWeight: FontWeight.w600,
-                          color: isOnline ? Colors.green : Colors.amber,
+                          color: statusColor,
                         ),
                       ),
                     ],
@@ -442,107 +457,20 @@ class SyncAccountSheet extends ConsumerWidget {
           ),
         ],
 
-        if (syncState.remoteBackup?.exists == true && syncState.localTxCount == 0) ...[
+        if (syncState.needsAccountChoice) ...[
           const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: Colors.amber.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: Colors.amber.withValues(alpha: 0.4)),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Icon(Icons.info_outline_rounded, size: 20, color: Colors.amber),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Data Anda ditemukan di Google Drive! Silakan tekan tombol "Pulihkan Data" di bawah untuk memuat kembali semua transaksi dan dompet Anda.',
-                    style: TextStyle(fontSize: 12, height: 1.4, color: AppTheme.textPrimary(context)),
-                  ),
-                ),
-              ],
-            ),
-          ),
+          _buildAccountChoice(context, syncState: syncState, syncNotifier: syncNotifier),
         ],
 
         const SizedBox(height: 20),
 
-        // Action Buttons: Prioritas dinamis (Pulihkan jika HP kosong tapi cloud ada data)
-        if (syncState.remoteBackup?.exists == true && syncState.localTxCount == 0) ...[
-          // Prioritas 1: Pulihkan
-          ElevatedButton(
-            onPressed: syncState.isSyncing
-                ? null
-                : () => _showRestoreConfirmation(context, syncNotifier, syncState.localTxCount),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryButtonBg(context),
-              foregroundColor: AppTheme.primaryButtonText(context),
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-              elevation: 0,
-            ),
-            child: syncState.isSyncing
-                ? Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          valueColor: AlwaysStoppedAnimation(AppTheme.primaryButtonText(context)),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      const Text('Memproses Sinkronisasi...'),
-                    ],
-                  )
-                : const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.restore_rounded, size: 20),
-                      SizedBox(width: 10),
-                      Text(
-                        'Pulihkan Data dari Google Drive',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton(
-            onPressed: syncState.isSyncing
-                ? null
-                : () async {
-                    await syncNotifier.syncNow();
-                  },
-            style: OutlinedButton.styleFrom(
-              foregroundColor: AppTheme.textPrimary(context),
-              side: BorderSide(color: AppTheme.borderStrong(context)),
-              padding: const EdgeInsets.symmetric(vertical: 14),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-            ),
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(Icons.sync_rounded, size: 20),
-                SizedBox(width: 10),
-                Text(
-                  'Sinkronkan Sekarang',
-                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
-                ),
-              ],
-            ),
-          ),
-        ] else ...[
-          // Prioritas 1: Sinkronkan Sekarang (Dua Arah & Smart Merge)
+        if (!syncState.needsAccountChoice) ...[
           ElevatedButton(
             onPressed: syncState.isSyncing
                 ? null
                 : () async {
-                    await syncNotifier.syncNow();
+                    // Sesi berakhir: login ulang, lalu sinkron otomatis menyusul.
+                    await (syncState.needsReconnect ? syncNotifier.signIn() : syncNotifier.syncNow());
                   },
             style: ElevatedButton.styleFrom(
               backgroundColor: AppTheme.primaryButtonBg(context),
@@ -567,14 +495,14 @@ class SyncAccountSheet extends ConsumerWidget {
                       const Text('Menyinkronkan...'),
                     ],
                   )
-                : const Row(
+                : Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.sync_rounded, size: 20),
-                      SizedBox(width: 10),
+                      const Icon(Icons.sync_rounded, size: 20),
+                      const SizedBox(width: 10),
                       Text(
-                        'Sinkronkan Sekarang',
-                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
+                        syncState.needsReconnect ? 'Hubungkan Ulang Google' : 'Sinkronkan Sekarang',
+                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.bold),
                       ),
                     ],
                   ),
@@ -582,33 +510,6 @@ class SyncAccountSheet extends ConsumerWidget {
           const SizedBox(height: 10),
           Row(
             children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: syncState.isSyncing
-                      ? null
-                      : () async {
-                          await syncNotifier.backupNow();
-                        },
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: AppTheme.textPrimary(context),
-                    side: BorderSide(color: AppTheme.borderStrong(context)),
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.cloud_upload_outlined, size: 18),
-                      SizedBox(width: 6),
-                      Text(
-                        'Cadangkan',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
               Expanded(
                 child: OutlinedButton(
                   onPressed: syncState.isSyncing
@@ -626,7 +527,7 @@ class SyncAccountSheet extends ConsumerWidget {
                       Icon(Icons.cloud_download_outlined, size: 18),
                       SizedBox(width: 6),
                       Text(
-                        'Pulihkan',
+                        'Ganti Data HP Ini dengan Cadangan',
                         style: TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
                       ),
                     ],
@@ -648,6 +549,34 @@ class SyncAccountSheet extends ConsumerWidget {
               style: TextStyle(fontSize: 13, color: AppTheme.error(context)),
             ),
           ),
+        ),
+      ],
+    );
+  }
+
+  /// Data HP ini milik akun Google lain. Tidak ada yang disinkronkan sampai pengguna memilih.
+  Widget _buildAccountChoice(
+    BuildContext context, {
+    required SyncState syncState,
+    required SyncNotifier syncNotifier,
+  }) {
+    final busy = syncState.isSyncing;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ElevatedButton(
+          onPressed: busy ? null : () => syncNotifier.syncNow(acceptAccount: true),
+          child: const Text('Gabungkan dengan Akun Ini'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: busy ? null : () => _showRestoreConfirmation(context, syncNotifier, syncState.localTxCount),
+          child: const Text('Pakai Data dari Akun Ini Saja'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton(
+          onPressed: busy ? null : syncNotifier.signOut,
+          child: const Text('Batal dan Keluar dari Akun Ini'),
         ),
       ],
     );
@@ -709,9 +638,8 @@ class SyncAccountSheet extends ConsumerWidget {
           style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textPrimary(context)),
         ),
         content: Text(
-          localTxCount == 0
-              ? 'Data cadangan dari Google Drive Anda akan diunduh dan dipulihkan ke HP ini.'
-              : 'Data saat ini ($localTxCount transaksi) akan digantikan dengan data cadangan dari Google Drive Anda. Lanjutkan?',
+          'Semua data di HP ini ($localTxCount transaksi, dompet, kategori, dan kuota) dihapus lalu diganti isi cadangan Google Drive. '
+          'Perubahan yang belum dicadangkan akan hilang. Untuk menggabungkan tanpa menghapus, pakai "Sinkronkan Sekarang".',
           style: TextStyle(fontSize: 14, color: AppTheme.textSecondary(context), height: 1.4),
         ),
         actionsPadding: const EdgeInsets.only(left: 16, right: 16, bottom: 16, top: 8),

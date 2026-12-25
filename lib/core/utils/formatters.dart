@@ -3,6 +3,10 @@ import 'package:intl/intl.dart';
 class CurrencyFormatter {
   CurrencyFormatter._();
 
+  /// Nominal terbesar yang diterima. Cukup untuk uang pribadi, dan jauh dari batas angka SQLite
+  /// walau ribuan transaksi dijumlahkan.
+  static const maxAmount = 999999999999;
+
   static final NumberFormat _idrFormatter = NumberFormat.currency(
     locale: 'id_ID',
     symbol: 'Rp ',
@@ -23,8 +27,8 @@ class CurrencyFormatter {
 
   /// Parse string to Rupiah integer (PRD Bab 7 & 8)
   static int parseInt(String value) {
-    final cleaned = value.replaceAll(RegExp(r'[^0-9]'), '');
-    return int.tryParse(cleaned) ?? 0;
+    final digits = int.tryParse(value.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+    return value.trimLeft().startsWith('-') ? -digits : digits;
   }
 
   /// Legacy parse to double

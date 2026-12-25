@@ -4,10 +4,36 @@ import 'package:intl/date_symbol_data_local.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/budgets/presentation/providers/budget_providers.dart';
 import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
+import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
 import 'package:tally/shared/models/budget_model.dart';
+import 'package:tally/shared/models/transaction_model.dart';
+import 'package:tally/shared/models/wallet_model.dart';
 import 'package:tally/shared/repositories/budget_repository.dart';
+import 'package:tally/shared/repositories/transaction_repository.dart';
+import 'package:tally/shared/repositories/wallet_repository.dart';
 
 // Fake in-memory repository for daily budget unit testing
+class _NoWallets extends WalletRepository {
+  @override
+  Future<List<WalletModel>> getAll({bool includeArchived = false}) async => [];
+}
+
+class _NoTransactions extends TransactionRepository {
+  @override
+  Future<List<TransactionModel>> getAll({
+    String? walletId,
+    String? type,
+    String? localDate,
+    String? startDate,
+    String? endDate,
+    String? searchQuery,
+    String? categoryId,
+    int limit = -1,
+    int offset = 0,
+  }) async =>
+      [];
+}
+
 class FakeBudgetRepository implements BudgetRepository {
   final List<DailyBudgetModel> _budgets = [];
 
@@ -231,9 +257,12 @@ void main() {
       final c = ProviderContainer(overrides: [
         budgetRepositoryProvider.overrideWithValue(repo),
         totalActiveBalanceProvider.overrideWithValue(3000000),
+        walletRepositoryProvider.overrideWithValue(_NoWallets()),
+        transactionRepositoryProvider.overrideWithValue(_NoTransactions()),
         selectedDateForBudgetsProvider.overrideWith((ref) => now),
       ]);
       addTearDown(c.dispose);
+      c.listen(budgetMonthEndEstimateProvider, (_, __) {});
 
       await c.read(budgetsProvider.notifier).createBudget(
             name: 'Kos',
@@ -243,6 +272,7 @@ void main() {
           );
       await c.read(budgetsProvider.future);
       await c.read(currentMonthBudgetSummaryProvider.future);
+      await pumpEventQueue();
       expect(c.read(budgetMonthEndEstimateProvider), 1800000);
 
       // Tanggal acuan lain (mis. navigator Beranda mundur) tidak mengubah estimasi bulan berjalan
@@ -304,14 +334,10 @@ void main() {
     });
 
     test('calculateActiveCycle rolls monthly budget created in October to November correctly', () {
-      final octStart = DateTime(2026, 10, 1);
-      final octEnd = DateTime(2026, 10, 31);
       final novTarget = DateTime(2026, 11, 2);
 
       final cycle = DailyBudgetModel.calculateActiveCycle(
         period: BudgetPeriod.monthly,
-        baseStartDate: octStart,
-        baseEndDate: octEnd,
         targetDate: novTarget,
       );
 

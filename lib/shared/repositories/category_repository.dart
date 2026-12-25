@@ -1,5 +1,6 @@
 import 'package:tally/core/database/database_helper.dart';
 import 'package:tally/shared/models/category_model.dart';
+import 'package:tally/shared/models/transaction_model.dart';
 
 class CategoryRepository {
   final DatabaseHelper _db;
@@ -28,7 +29,7 @@ class CategoryRepository {
       'categories',
       where: where,
       whereArgs: args.isNotEmpty ? args : null,
-      orderBy: 'name ASC',
+      orderBy: 'name COLLATE NOCASE ASC',
     );
 
     return maps.map(CategoryModel.fromMap).toList();
@@ -66,7 +67,7 @@ class CategoryRepository {
       'categories',
       {
         'is_archived': archived ? 1 : 0,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       },
       where: 'id = ?',
       whereArgs: [id],
@@ -87,7 +88,7 @@ class CategoryRepository {
     final database = await _db.database;
     final conditions = <String>[
       't.type = ?',
-      "(t.note IS NULL OR LOWER(t.note) NOT LIKE '%koreksi saldo%')",
+      TransactionModel.notCorrectionSql('t'),
     ];
     final args = <dynamic>[type.value];
 

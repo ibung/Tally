@@ -82,9 +82,18 @@ class TransactionModel {
     this.budgetName,
   });
 
-  /// Menandakan apakah transaksi ini merupakan transaksi penyesuaian/koreksi saldo manual
+  /// Catatan yang menandai penyesuaian saldo dari form dompet.
+  static const correctionNote = 'Koreksi Saldo';
+
+  /// Penyesuaian saldo manual, bukan pemasukan atau pengeluaran sungguhan.
+  /// Catatannya harus persis [correctionNote]: "biaya admin koreksi saldo" tetap pengeluaran biasa.
   bool get isCorrection =>
-      note != null && note!.toLowerCase().contains('koreksi saldo');
+      type != TransactionType.transfer && note?.trim().toLowerCase() == correctionNote.toLowerCase();
+
+  /// Kebalikan [isCorrection] sebagai syarat SQL. [alias] adalah alias tabel transactions.
+  static String notCorrectionSql([String alias = 'transactions']) =>
+      "($alias.type = 'transfer' OR $alias.note IS NULL "
+      "OR LOWER(TRIM($alias.note)) <> '${correctionNote.toLowerCase()}')";
 
   /// Menandakan apakah transaksi ini pernah diedit setelah pertama kali dibuat
   bool get isEdited => updatedAt.difference(createdAt).inSeconds > 2;
@@ -146,8 +155,8 @@ class TransactionModel {
       occurredAt: DateTime.parse(map['occurred_at'] as String),
       localDate: map['local_date'] as String,
       note: map['note'] as String?,
-      createdAt: DateTime.parse(map['created_at'] as String),
-      updatedAt: DateTime.parse(map['updated_at'] as String),
+      createdAt: DateTime.parse(map['created_at'] as String).toLocal(),
+      updatedAt: DateTime.parse(map['updated_at'] as String).toLocal(),
       categoryName: map['category_name'] as String?,
       categoryIcon: map['category_icon'] as String?,
       walletName: map['wallet_name'] as String?,
@@ -170,8 +179,8 @@ class TransactionModel {
       'occurred_at': occurredAt.toIso8601String(),
       'local_date': localDate,
       'note': note,
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
     };
   }
 }
