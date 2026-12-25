@@ -32,6 +32,8 @@ class RupiahInputFormatter extends TextInputFormatter {
     for (var passed = 0; passed < digitsAfterCursor; offset--) {
       if (!_nonDigit.hasMatch(text[offset - 1])) passed++;
     }
+    // Tepat setelah titik ribuan, tombol hapus hanya membuang titik yang langsung muncul lagi.
+    if (text[offset - 1] == '.') offset--;
     return TextEditingValue(text: text, selection: TextSelection.collapsed(offset: offset));
   }
 
