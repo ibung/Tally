@@ -1,21 +1,29 @@
 import 'dart:async';
-import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import '../../../../core/database/database_helper.dart';
 import '../../../../core/services/google_auth_service.dart';
 import '../../../../core/services/drive_sync_service.dart';
-import '../../../wallets/presentation/providers/wallet_providers.dart';
-import '../../../transactions/presentation/providers/transaction_providers.dart';
-import '../../../categories/presentation/providers/category_providers.dart';
-import '../../../budgets/presentation/providers/budget_providers.dart';
+import 'package:tally/shared/providers/ledger.dart';
 
 class SyncState {
   final bool isSyncing;
   final bool isChecking;
   final DateTime? lastSyncTime;
+
+  /// null berarti belum diketahui (belum diperiksa atau pemeriksaan gagal).
   final BackupInfo? remoteBackup;
   final int localTxCount;
+
+  /// Ada perubahan di HP ini yang belum tersimpan di cloud.
+  final bool hasPending;
+
+  /// Data di HP ini milik akun Google lain: pengguna harus memilih digabung atau diganti.
+  final bool needsAccountChoice;
+
+  /// Sesi Google berakhir atau izin Drive belum diberikan.
+  final bool needsReconnect;
   final String? message;
   final String? error;
 
@@ -25,18 +33,26 @@ class SyncState {
     this.lastSyncTime,
     this.remoteBackup,
     this.localTxCount = 0,
+    this.hasPending = false,
+    this.needsAccountChoice = false,
+    this.needsReconnect = false,
     this.message,
     this.error,
   });
 
+  /// [message] dan [error] bertahan sampai diganti atau dibersihkan dengan [clearNotice].
   SyncState copyWith({
     bool? isSyncing,
     bool? isChecking,
     DateTime? lastSyncTime,
     BackupInfo? remoteBackup,
     int? localTxCount,
+    bool? hasPending,
+    bool? needsAccountChoice,
+    bool? needsReconnect,
     String? message,
     String? error,
+    bool clearNotice = false,
   }) {
     return SyncState(
       isSyncing: isSyncing ?? this.isSyncing,
@@ -44,8 +60,11 @@ class SyncState {
       lastSyncTime: lastSyncTime ?? this.lastSyncTime,
       remoteBackup: remoteBackup ?? this.remoteBackup,
       localTxCount: localTxCount ?? this.localTxCount,
-      message: message,
-      error: error,
+      hasPending: hasPending ?? this.hasPending,
+      needsAccountChoice: needsAccountChoice ?? this.needsAccountChoice,
+      needsReconnect: needsReconnect ?? this.needsReconnect,
+      message: message ?? (clearNotice ? null : this.message),
+      error: error ?? (clearNotice ? null : this.error),
     );
   }
 }
@@ -58,94 +77,22 @@ final cachedGoogleUserProvider = FutureProvider<Map<String, String?>?>((ref) asy
   return GoogleAuthService.instance.getCachedUserData();
 });
 
-class ConnectivityNotifier extends StateNotifier<bool> {
-  Timer? _timer;
-
-  ConnectivityNotifier() : super(true) {
-    final isTesting = Platform.environment.containsKey('FLUTTER_TEST');
-    if (!isTesting) {
-      checkConnection();
-      _timer = Timer.periodic(const Duration(seconds: 8), (_) => checkConnection());
-    }
-  }
-
-  Future<bool> checkConnection() async {
-    final online = await DriveSyncService.instance.hasInternetConnection();
-    if (mounted && state != online) {
-      state = online;
-    }
-    return online;
-  }
-
-  void setOnline(bool value) {
-    if (mounted && state != value) {
-      state = value;
-    }
-  }
-
-  @override
-  void dispose() {
-    _timer?.cancel();
-    super.dispose();
-  }
-}
-
-final isOnlineProvider = StateNotifierProvider<ConnectivityNotifier, bool>((ref) {
-  return ConnectivityNotifier();
-});
+/// Diperbarui setiap kali sinkron atau pemeriksaan cadangan berjalan, tanpa polling.
+final isOnlineProvider = StateProvider<bool>((ref) => true);
 
 class SyncNotifier extends StateNotifier<SyncState> {
   final Ref ref;
   StreamSubscription<SyncProgress>? _progressSub;
   StreamSubscription<void>? _dataSub;
 
+  DriveSyncService get _service => DriveSyncService.instance;
+
   SyncNotifier(this.ref) : super(const SyncState()) {
+    _progressSub = _service.syncProgressStream.listen(_onBackgroundProgress);
+    _dataSub = _service.dataUpdatedStream.listen((_) {
+      if (mounted) reloadLedger(ref);
+    });
     _init();
-    _subscribeEvents();
-  }
-
-  void _subscribeEvents() {
-    _progressSub = DriveSyncService.instance.syncProgressStream.listen((progress) async {
-      if (!mounted) return;
-      if (progress == SyncProgress.syncing) {
-        state = state.copyWith(isSyncing: true);
-      } else if (progress == SyncProgress.success) {
-        _invalidateProviders();
-        final lastTime = await DriveSyncService.instance.getLastSyncTime();
-        final txCount = await DatabaseHelper.instance.getTransactionCount();
-        state = state.copyWith(
-          isSyncing: false,
-          lastSyncTime: lastTime,
-          localTxCount: txCount,
-        );
-        await checkRemoteBackup();
-      } else {
-        if (state.isSyncing) {
-          state = state.copyWith(isSyncing: false);
-        }
-      }
-    });
-
-    _dataSub = DriveSyncService.instance.dataUpdatedStream.listen((_) async {
-      if (!mounted) return;
-      _invalidateProviders();
-      final lastTime = await DriveSyncService.instance.getLastSyncTime();
-      final txCount = await DatabaseHelper.instance.getTransactionCount();
-      state = state.copyWith(
-        localTxCount: txCount,
-        lastSyncTime: lastTime,
-      );
-    });
-  }
-
-  void _invalidateProviders() {
-    ref.read(transactionsVersionProvider.notifier).state++;
-    ref.invalidate(walletsProvider);
-    ref.invalidate(totalActiveBalanceProvider);
-    ref.invalidate(categoriesProvider);
-    ref.invalidate(transactionsProvider);
-    ref.invalidate(budgetsProvider);
-    ref.invalidate(dailySummaryProvider);
   }
 
   @override
@@ -156,238 +103,131 @@ class SyncNotifier extends StateNotifier<SyncState> {
   }
 
   Future<void> _init() async {
-    final lastTime = await DriveSyncService.instance.getLastSyncTime();
-    final txCount = await DatabaseHelper.instance.getTransactionCount();
+    await _refreshStatus();
+    if (mounted) _service.triggerBackgroundSync(immediate: true);
+  }
+
+  void _onBackgroundProgress(SyncProgress progress) {
     if (!mounted) return;
-    state = state.copyWith(lastSyncTime: lastTime, localTxCount: txCount);
-    if (await GoogleAuthService.instance.isLoggedIn() && mounted) {
-      await checkRemoteBackup();
-      DriveSyncService.instance.triggerBackgroundSync(immediate: true, isDataChange: false);
+    switch (progress) {
+      case SyncProgress.syncing:
+        state = state.copyWith(isSyncing: true);
+      case SyncProgress.success:
+        // Pesan gagal yang lama sudah tidak berlaku.
+        if (state.error != null) state = state.copyWith(clearNotice: true);
+        _onSynced();
+      case SyncProgress.error:
+        _onFailed(_service.lastError ?? const SyncException(SyncFailure.other, 'Sinkronisasi gagal.'));
+      case SyncProgress.idle:
+        if (state.isSyncing) state = state.copyWith(isSyncing: false);
     }
   }
 
-  String _formatErrorMessage(dynamic error, String action) {
-    final msg = error.toString();
-    if (msg.contains('SocketException') ||
-        msg.contains('Failed host lookup') ||
-        msg.contains('ClientException') ||
-        msg.contains('NetworkImage') ||
-        msg.contains('HandshakeException') ||
-        msg.contains('TimeoutException') ||
-        msg.contains('tidak ada internet') ||
-        msg.contains('No address associated with hostname')) {
-      ref.read(isOnlineProvider.notifier).setOnline(false);
-      return 'Tidak ada koneksi internet. Data lokal Anda aman di HP dan akan otomatis dicadangkan saat online.';
+  /// Memuat ulang angka yang ditampilkan di lembar sinkron dari database lokal. Hanya
+  /// keterangan, jadi jika gagal dibaca angka terakhir tetap ditampilkan.
+  Future<void> _refreshStatus() async {
+    try {
+      final lastTime = await _service.getLastSyncTime();
+      final txCount = await DatabaseHelper.instance.getTransactionCount();
+      final pending = await _service.hasPendingChanges();
+      if (!mounted) return;
+      state = state.copyWith(lastSyncTime: lastTime, localTxCount: txCount, hasPending: pending);
+    } catch (e) {
+      debugPrint('Status sinkron gagal dibaca: $e');
     }
-    if (msg.contains('Belum login')) {
-      return 'Silakan hubungkan akun Google Anda terlebih dahulu.';
+  }
+
+  void _onSynced() {
+    ref.read(isOnlineProvider.notifier).state = true;
+    state = state.copyWith(isSyncing: false, needsAccountChoice: false, needsReconnect: false);
+    unawaited(_refreshStatus());
+  }
+
+  void _onFailed(SyncException e, {bool byUser = false}) {
+    ref.read(isOnlineProvider.notifier).state = e.kind != SyncFailure.offline;
+    // Offline di latar belakang hal biasa, sudah terlihat dari status online.
+    final show = byUser || e.kind != SyncFailure.offline;
+    state = state.copyWith(
+      isSyncing: false,
+      clearNotice: show,
+      error: show ? e.message : null,
+      needsAccountChoice: e.kind == SyncFailure.accountChanged,
+      needsReconnect: e.kind == SyncFailure.signedOut,
+    );
+    unawaited(_refreshStatus());
+  }
+
+  /// Menjalankan [action] dari tombol pengguna dan mengubah hasilnya menjadi pesan.
+  Future<bool> _run(String progress, Future<void> Function() action, String Function(int txCount) done) async {
+    state = state.copyWith(isSyncing: true, clearNotice: true, message: progress);
+    try {
+      await action();
+      final txCount = await DatabaseHelper.instance.getTransactionCount();
+      if (!mounted) return true;
+      state = state.copyWith(clearNotice: true, message: done(txCount));
+      _onSynced();
+      await checkRemoteBackup();
+      return true;
+    } catch (e) {
+      if (mounted) _onFailed(SyncException.from(e), byUser: true);
+      return false;
     }
-    if (msg.contains('File cadangan di Google Drive kosong')) {
-      return 'File cadangan di Google Drive kosong atau belum tersedia.';
-    }
-    final cleaned = msg.replaceFirst(RegExp(r'^Exception:\s*'), '');
-    return 'Gagal $action: $cleaned';
   }
 
   Future<void> checkRemoteBackup() async {
-    state = state.copyWith(isChecking: true, error: null);
+    state = state.copyWith(isChecking: true);
     try {
-      final isOnline = await DriveSyncService.instance.hasInternetConnection();
-      ref.read(isOnlineProvider.notifier).setOnline(isOnline);
-      if (!isOnline) {
-        final txCount = await DatabaseHelper.instance.getTransactionCount();
-        state = state.copyWith(isChecking: false, localTxCount: txCount);
-        return;
-      }
-      final info = await DriveSyncService.instance.checkRemoteBackup();
-      final txCount = await DatabaseHelper.instance.getTransactionCount();
-      state = state.copyWith(isChecking: false, remoteBackup: info, localTxCount: txCount);
-    } catch (_) {
-      state = state.copyWith(isChecking: false);
+      final info = await _service.checkRemoteBackup();
+      if (!mounted) return;
+      ref.read(isOnlineProvider.notifier).state = true;
+      state = state.copyWith(isChecking: false, remoteBackup: info);
+    } on SyncException catch (e) {
+      if (!mounted) return;
+      ref.read(isOnlineProvider.notifier).state = e.kind != SyncFailure.offline;
+      state = state.copyWith(isChecking: false, needsReconnect: e.kind == SyncFailure.signedOut);
     }
+    await _refreshStatus();
   }
 
   Future<bool> signIn() async {
-    state = state.copyWith(isSyncing: true, error: null, message: 'Menghubungkan akun Google...');
+    state = state.copyWith(isSyncing: true, clearNotice: true, message: 'Menghubungkan akun Google...');
     try {
       final user = await GoogleAuthService.instance.signIn();
-      if (user != null) {
-        state = state.copyWith(isSyncing: true, message: 'Berhasil login: ${user.email}. Memeriksa cadangan...');
-        ref.invalidate(cachedGoogleUserProvider);
-
-        final remote = await DriveSyncService.instance.checkRemoteBackup(interactive: true);
-        final isLocalEmpty = await DatabaseHelper.instance.isDatabaseEmpty();
-        final txCount = await DatabaseHelper.instance.getTransactionCount();
-
-        state = state.copyWith(remoteBackup: remote, localTxCount: txCount);
-
-        // Jika ada cadangan di cloud dan database lokal saat ini KOSONG (misal install ulang / ganti HP),
-        // OTOMATIS pulihkan data dari Google Drive!
-        if (remote.exists && (isLocalEmpty || txCount == 0)) {
-          state = state.copyWith(
-            message: 'Ditemukan data cadangan di Google Drive. Memulihkan data Anda...',
-          );
-          await restoreNow();
-        } else if (remote.exists && !isLocalEmpty && txCount > 0) {
-          // Ada data di cloud dan juga ada data lokal -> Sinkronkan cerdas (Smart Merge)
-          state = state.copyWith(
-            message: 'Menyinkronkan data antar perangkat...',
-          );
-          await syncNow();
-        } else if (!remote.exists && (!isLocalEmpty || txCount > 0)) {
-          // Jika di cloud belum ada cadangan dan lokal ada data, otomatis cadangkan
-          await backupNow();
-        } else {
-          state = state.copyWith(
-            isSyncing: false,
-            message: 'Berhasil login: ${user.email}',
-          );
-        }
-        return true;
-      } else {
-        state = state.copyWith(isSyncing: false, error: 'Login dibatalkan.');
-        return false;
-      }
+      ref.invalidate(cachedGoogleUserProvider);
+      if (user == null) throw const SyncException(SyncFailure.other, 'Login dibatalkan.');
     } catch (e) {
-      state = state.copyWith(isSyncing: false, error: _formatErrorMessage(e, 'login'));
+      if (!mounted) return false;
+      final canceled = e is GoogleSignInException && e.code == GoogleSignInExceptionCode.canceled;
+      _onFailed(
+        canceled ? const SyncException(SyncFailure.other, 'Login dibatalkan.') : SyncException.from(e),
+        byUser: true,
+      );
       return false;
     }
+    if (!mounted) return true;
+    await syncNow();
+    return true;
   }
 
   Future<void> signOut() async {
     await GoogleAuthService.instance.signOut();
     ref.invalidate(cachedGoogleUserProvider);
     final txCount = await DatabaseHelper.instance.getTransactionCount();
-    state = SyncState(localTxCount: txCount);
+    if (mounted) state = SyncState(localTxCount: txCount);
   }
 
-  Future<bool> syncNow() async {
-    state = state.copyWith(isSyncing: true, error: null, message: 'Menyinkronkan data dengan Google Drive...');
-    try {
-      final isOnline = await DriveSyncService.instance.hasInternetConnection();
-      ref.read(isOnlineProvider.notifier).setOnline(isOnline);
-      if (!isOnline) {
-        state = state.copyWith(
-          isSyncing: false,
-          error: 'Tidak ada koneksi internet. Data lokal Anda aman di HP dan akan otomatis disinkronkan saat online.',
-        );
-        return false;
-      }
-
-      final success = await DriveSyncService.instance.syncWithDrive(interactive: true);
-      final lastTime = await DriveSyncService.instance.getLastSyncTime();
-
-      _invalidateProviders();
-
-      final txCount = await DatabaseHelper.instance.getTransactionCount();
-
-      state = state.copyWith(
-        isSyncing: false,
-        lastSyncTime: lastTime,
-        localTxCount: txCount,
-        message: 'Data berhasil disinkronkan ($txCount transaksi)!',
+  /// [acceptAccount] menggabungkan data HP ini dengan akun Google yang berbeda.
+  Future<bool> syncNow({bool acceptAccount = false}) => _run(
+        'Menyinkronkan dengan Google Drive...',
+        () => _service.syncWithDrive(interactive: true, acceptAccount: acceptAccount),
+        (n) => 'Sinkron selesai. $n transaksi tersimpan di HP ini dan Google Drive.',
       );
-      await checkRemoteBackup();
-      return success;
-    } catch (e) {
-      state = state.copyWith(
-        isSyncing: false,
-        error: _formatErrorMessage(e, 'sinkronisasi'),
+
+  Future<bool> restoreNow() => _run(
+        'Mengunduh cadangan dari Google Drive...',
+        _service.restoreFromDrive,
+        (n) => 'Cadangan dipulihkan. $n transaksi dimuat.',
       );
-      return false;
-    }
-  }
-
-  Future<bool> backupNow({bool force = false}) async {
-    state = state.copyWith(isSyncing: true, error: null, message: 'Mengunggah cadangan ke Google Drive...');
-    try {
-      final isOnline = await DriveSyncService.instance.hasInternetConnection();
-      ref.read(isOnlineProvider.notifier).setOnline(isOnline);
-      if (!isOnline) {
-        state = state.copyWith(
-          isSyncing: false,
-          error: 'Tidak ada koneksi internet. Data lokal Anda aman di HP dan akan otomatis dicadangkan saat online.',
-        );
-        return false;
-      }
-
-      final isLocalEmpty = await DatabaseHelper.instance.isDatabaseEmpty();
-      if (isLocalEmpty && !force) {
-        final remote = await DriveSyncService.instance.checkRemoteBackup();
-        if (remote.exists) {
-          state = state.copyWith(
-            isSyncing: false,
-            error: 'Data di HP ini masih kosong! Pencadangan dibatalkan agar tidak menimpa cadangan di Google Drive. Silakan pilih "Pulihkan Data".',
-          );
-          return false;
-        }
-      }
-
-      final success = await DriveSyncService.instance.backupToDrive(force: force, interactive: true);
-      final lastTime = await DriveSyncService.instance.getLastSyncTime();
-      final txCount = await DatabaseHelper.instance.getTransactionCount();
-      state = state.copyWith(
-        isSyncing: false,
-        lastSyncTime: lastTime,
-        localTxCount: txCount,
-        message: 'Cadangan berhasil disimpan ke Google Drive!',
-      );
-      await checkRemoteBackup();
-      return success;
-    } catch (e) {
-      state = state.copyWith(
-        isSyncing: false,
-        error: _formatErrorMessage(e, 'mencadangkan'),
-      );
-      return false;
-    }
-  }
-
-  Future<bool> restoreNow() async {
-    state = state.copyWith(isSyncing: true, error: null, message: 'Mengunduh dan memulihkan data dari Google Drive...');
-    try {
-      final isOnline = await DriveSyncService.instance.hasInternetConnection();
-      ref.read(isOnlineProvider.notifier).setOnline(isOnline);
-      if (!isOnline) {
-        state = state.copyWith(
-          isSyncing: false,
-          error: 'Tidak ada koneksi internet. Silakan hubungkan HP ke internet untuk memulihkan cadangan dari Google Drive.',
-        );
-        return false;
-      }
-
-      final success = await DriveSyncService.instance.restoreFromDrive(interactive: true);
-      final lastTime = await DriveSyncService.instance.getLastSyncTime();
-
-      // Trigger counter transaksi & invalidate seluruh provider lokal agar UI langsung merefleksikan data pulih
-      ref.read(transactionsVersionProvider.notifier).state++;
-      ref.invalidate(walletsProvider);
-      ref.invalidate(totalActiveBalanceProvider);
-      ref.invalidate(categoriesProvider);
-      ref.invalidate(transactionsProvider);
-      ref.invalidate(budgetsProvider);
-      ref.invalidate(dailySummaryProvider);
-
-      final txCount = await DatabaseHelper.instance.getTransactionCount();
-
-      state = state.copyWith(
-        isSyncing: false,
-        lastSyncTime: lastTime,
-        localTxCount: txCount,
-        message: txCount > 0
-            ? 'Data berhasil dipulihkan ($txCount transaksi dimuat)!'
-            : 'Sinkronisasi selesai (0 transaksi di cadangan).',
-      );
-      await checkRemoteBackup();
-      return success;
-    } catch (e) {
-      state = state.copyWith(
-        isSyncing: false,
-        error: _formatErrorMessage(e, 'memulihkan'),
-      );
-      return false;
-    }
-  }
 }
 
 final syncProvider = StateNotifierProvider<SyncNotifier, SyncState>((ref) {

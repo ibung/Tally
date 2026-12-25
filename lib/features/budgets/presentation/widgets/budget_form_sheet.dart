@@ -63,7 +63,7 @@ class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
 
     final now = DateTime.now();
     if (budget != null) {
-      _startDate = DateTime.tryParse(budget.startDate) ?? now;
+      _startDate = DateTime.tryParse(budget.baseStartDate ?? budget.startDate) ?? now;
       if (budget.endDate != null) {
         _endDate = DateTime.tryParse(budget.endDate!);
       } else if (_selectedPeriod == BudgetPeriod.monthly) {

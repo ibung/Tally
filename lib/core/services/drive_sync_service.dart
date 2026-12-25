@@ -1,10 +1,13 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:googleapis/drive/v3.dart' as drive;
+import 'package:http/http.dart' as http;
 import 'package:path/path.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite/sqflite.dart';
 import '../database/database_helper.dart';
+import '../database/database_merge.dart';
 import 'google_auth_service.dart';
 
 class BackupInfo {
@@ -23,73 +26,151 @@ class BackupInfo {
 
 enum SyncProgress { idle, syncing, success, error }
 
+enum SyncFailure {
+  offline,
+
+  /// Belum login, sesi berakhir, atau izin Drive belum diberikan.
+  signedOut,
+
+  /// Akun Google berbeda dari yang terakhir dipakai data di HP ini.
+  accountChanged,
+  other,
+}
+
+/// Kegagalan sinkron dengan pesan yang siap ditampilkan ke pengguna.
+class SyncException implements Exception {
+  const SyncException(this.kind, this.message);
+  final SyncFailure kind;
+  final String message;
+
+  static const offline = SyncException(
+    SyncFailure.offline,
+    'Tidak ada koneksi internet. Data kamu aman di HP ini dan dicadangkan otomatis saat online.',
+  );
+
+  factory SyncException.from(Object error) => switch (error) {
+        final SyncException e => e,
+        SocketException() || TimeoutException() || HandshakeException() || http.ClientException() => offline,
+        drive.DetailedApiRequestError(status: 401) => signedOut,
+        drive.DetailedApiRequestError(status: 403, message: final m) => SyncException(
+            SyncFailure.other,
+            'Google Drive menolak permintaan${m == null ? '' : ': $m'}',
+          ),
+        drive.DetailedApiRequestError(:final status) => SyncException(
+            SyncFailure.other,
+            'Google Drive sedang bermasalah (kode $status). Coba lagi nanti.',
+          ),
+        FileSystemException() => const SyncException(
+            SyncFailure.other,
+            'Penyimpanan HP penuh atau tidak bisa ditulis.',
+          ),
+        _ => const SyncException(SyncFailure.other, 'Sinkronisasi gagal. Data di HP ini tetap aman, coba lagi nanti.'),
+      };
+
+  static const signedOut = SyncException(
+    SyncFailure.signedOut,
+    'Sesi Google berakhir atau izin Google Drive belum diberikan. Hubungkan ulang akun kamu.',
+  );
+
+  @override
+  String toString() => message;
+}
+
+/// Sinkron dua arah dengan satu file cadangan di folder tersembunyi Google Drive.
+///
+/// Aturannya: isi cloud selalu digabung ke database lokal, tidak pernah menimpanya, lalu hasil
+/// gabungan diunggah jika cloud ketinggalan. Karena tiap HP menyimpan datanya sendiri dan
+/// mengulang penggabungan saat cloud berubah, unggahan yang bertabrakan akan pulih sendiri.
 class DriveSyncService {
   DriveSyncService._();
   static final DriveSyncService instance = DriveSyncService._();
 
   static const _backupFileName = 'tally_backup.db';
-  static const _prefKeyLastSync = 'drive_last_sync_time';
-  static const _prefKeyPendingChanges = 'drive_has_pending_changes';
-  static const _prefKeyLastRemoteModified = 'drive_last_remote_modified';
 
-  final _syncProgressController = StreamController<SyncProgress>.broadcast();
-  Stream<SyncProgress> get syncProgressStream => _syncProgressController.stream;
+  // Kunci status di tabel sync_state.
+  static const _stateRemote = 'remote_signature';
+  static const _stateSyncedSeq = 'synced_seq';
+  static const _stateLastSync = 'last_sync_ms';
+  static const _stateAccount = 'account';
+
+  final _progress = StreamController<SyncProgress>.broadcast();
+  Stream<SyncProgress> get syncProgressStream => _progress.stream;
   SyncProgress _currentProgress = SyncProgress.idle;
   SyncProgress get currentProgress => _currentProgress;
 
   final _dataUpdatedController = StreamController<void>.broadcast();
+
+  /// Hanya terpicu jika isi database lokal benar-benar berubah karena sinkron.
   Stream<void> get dataUpdatedStream => _dataUpdatedController.stream;
+
+  /// Kegagalan terakhir, null jika sinkron terakhir berhasil.
+  SyncException? get lastError => _lastError;
+  SyncException? _lastError;
 
   Timer? _debounceTimer;
   Timer? _periodicTimer;
-  bool _isSyncRunning = false;
+  bool _backgroundQueued = false;
 
-  void initializePeriodicSync() {
-    _periodicTimer?.cancel();
-    // Cek setiap 3 menit: sync otomatis untuk mendeteksi perubahan dari HP lain atau perubahan tertunda
-    _periodicTimer = Timer.periodic(const Duration(minutes: 3), (_) async {
-      triggerBackgroundSync(immediate: true, isDataChange: false);
-    });
+  /// Ekor antrean: sinkron manual dan otomatis tidak pernah berjalan bersamaan.
+  Future<void> _tail = Future.value();
+
+  Future<T> _exclusive<T>(Future<T> Function() action) {
+    final result = _tail.then((_) => action());
+    _tail = result.then<void>((_) {}, onError: (_) {});
+    return result;
   }
+
+  /// Cek perubahan dari HP lain tiap 3 menit, hanya selama aplikasi tampil di layar.
+  void startPeriodicSync() {
+    _periodicTimer?.cancel();
+    _periodicTimer = Timer.periodic(
+      const Duration(minutes: 3),
+      (_) => triggerBackgroundSync(immediate: true),
+    );
+  }
+
+  void stopPeriodicSync() => _periodicTimer?.cancel();
 
   /// Cek koneksi internet sederhana via DNS lookup ke google.com
   Future<bool> hasInternetConnection() async {
     try {
-      final result = await InternetAddress.lookup('google.com')
-          .timeout(const Duration(seconds: 4));
+      final result = await InternetAddress.lookup('google.com').timeout(const Duration(seconds: 4));
       return result.isNotEmpty && result[0].rawAddress.isNotEmpty;
     } catch (_) {
       return false;
     }
   }
 
-  /// Cek apakah ada perubahan data lokal yang belum tersinkron ke cloud
+  /// Ada perubahan data lokal yang belum tersimpan di cloud.
   Future<bool> hasPendingChanges() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      return prefs.getBool(_prefKeyPendingChanges) ?? false;
-    } catch (_) {
-      return false;
-    }
+    final state = await DatabaseHelper.instance.readSyncState();
+    final synced = int.tryParse(state[_stateSyncedSeq] ?? '') ?? 0;
+    return await DatabaseHelper.instance.getChangeSeq() != synced;
   }
 
-  Future<void> _setPendingChanges(bool value) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_prefKeyPendingChanges, value);
-    } catch (_) {
-      // Aman di lingkungan unit test tanpa ServicesBinding
-    }
+  Future<DateTime?> getLastSyncTime() async {
+    final ms = int.tryParse((await DatabaseHelper.instance.readSyncState())[_stateLastSync] ?? '');
+    return ms == null ? null : DateTime.fromMillisecondsSinceEpoch(ms);
+  }
+
+  /// Melupakan status cloud akun ini saat keluar. Nama akunnya tetap diingat supaya data akun
+  /// ini tidak tercampur diam-diam jika kemudian masuk dengan akun lain.
+  Future<void> forgetRemote() async {
+    invalidateCachedDriveApi();
+    _lastError = null;
+    await DatabaseHelper.instance.writeSyncState({
+      _stateRemote: null,
+      _stateSyncedSeq: null,
+      _stateLastSync: null,
+    });
   }
 
   drive.DriveApi? _cachedDriveApi;
   DateTime? _cachedDriveApiTime;
 
-  void setCachedDriveClient(dynamic authClient) {
-    if (authClient != null) {
-      _cachedDriveApi = drive.DriveApi(authClient);
-      _cachedDriveApiTime = DateTime.now();
-    }
+  void setCachedDriveClient(http.Client client) {
+    _cachedDriveApi = drive.DriveApi(client);
+    _cachedDriveApiTime = DateTime.now();
   }
 
   void invalidateCachedDriveApi() {
@@ -97,468 +178,280 @@ class DriveSyncService {
     _cachedDriveApiTime = null;
   }
 
-  Future<drive.DriveApi?> _getDriveApi({bool interactive = false}) async {
+  Future<drive.DriveApi> _getDriveApi({required bool interactive}) async {
+    final cached = _cachedDriveApi;
+    if (cached != null && DateTime.now().difference(_cachedDriveApiTime!).inMinutes < 45) return cached;
+
+    final client = await GoogleAuthService.instance.getDriveAuthClient(interactive: interactive);
+    if (client == null) throw SyncException.signedOut;
+    setCachedDriveClient(client);
+    return _cachedDriveApi!;
+  }
+
+  /// Menjalankan [action], mengulang sekali dengan token baru jika token lama sudah ditolak.
+  Future<T> _withDrive<T>(bool interactive, Future<T> Function(drive.DriveApi api) action) async {
     try {
-      if (_cachedDriveApi != null &&
-          _cachedDriveApiTime != null &&
-          DateTime.now().difference(_cachedDriveApiTime!).inMinutes < 45) {
-        return _cachedDriveApi;
+      if (!await hasInternetConnection()) throw SyncException.offline;
+      try {
+        return await action(await _getDriveApi(interactive: interactive));
+      } on drive.DetailedApiRequestError catch (e) {
+        if (e.status != 401) rethrow;
+        invalidateCachedDriveApi();
+        await GoogleAuthService.instance.discardAccessToken();
+        return await action(await _getDriveApi(interactive: interactive));
       }
-
-      final authClient = await GoogleAuthService.instance.getDriveAuthClient(
-        interactive: interactive,
-      );
-      if (authClient == null) return null;
-
-      _cachedDriveApi = drive.DriveApi(authClient);
-      _cachedDriveApiTime = DateTime.now();
-      return _cachedDriveApi;
-    } catch (_) {
-      return null;
+    } catch (e) {
+      if (e is! SyncException) debugPrint('Sinkron gagal: $e');
+      throw SyncException.from(e);
     }
   }
 
-  Future<DateTime?> getLastSyncTime() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final epoch = prefs.getInt(_prefKeyLastSync);
-      if (epoch == null) return null;
-      return DateTime.fromMillisecondsSinceEpoch(epoch);
-    } catch (_) {
-      return null;
-    }
+  /// Semua file cadangan di appDataFolder, terbaru lebih dulu.
+  Future<List<drive.File>> _listBackups(drive.DriveApi api) async {
+    final result = await api.files
+        .list(
+          spaces: 'appDataFolder',
+          q: "name = '$_backupFileName' and trashed = false",
+          orderBy: 'modifiedTime desc',
+          $fields: 'files(id, name, modifiedTime, size)',
+        )
+        .timeout(const Duration(seconds: 30));
+    return result.files ?? const [];
   }
 
-  Future<void> _recordSyncTime({DateTime? remoteModified}) async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setInt(_prefKeyLastSync, DateTime.now().millisecondsSinceEpoch);
-      await prefs.setBool(_prefKeyPendingChanges, false);
-      if (remoteModified != null) {
-        await prefs.setInt(_prefKeyLastRemoteModified, remoteModified.millisecondsSinceEpoch);
-      }
-    } catch (_) {}
-  }
+  static String _signature(List<drive.File> files) =>
+      (files.map((f) => '${f.id}@${f.modifiedTime?.millisecondsSinceEpoch}').toList()..sort()).join(',');
 
-  /// Mengecek apakah ada file cadangan di Google Drive (appDataFolder)
-  Future<BackupInfo> checkRemoteBackup({bool interactive = false}) async {
-    try {
-      final driveApi = await _getDriveApi(interactive: interactive);
-      if (driveApi == null) return const BackupInfo(exists: false);
-
-      final fileList = await driveApi.files.list(
-        spaces: 'appDataFolder',
-        q: "name = '$_backupFileName' and trashed = false",
-        orderBy: 'modifiedTime desc',
-        $fields: 'files(id, name, modifiedTime, size)',
-      );
-
-      final files = fileList.files;
-      if (files == null || files.isEmpty) {
-        return const BackupInfo(exists: false);
-      }
-
+  /// Info cadangan di cloud. Melempar [SyncException] jika tidak bisa diperiksa: gagal
+  /// memeriksa tidak sama dengan "tidak ada cadangan".
+  Future<BackupInfo> checkRemoteBackup({bool interactive = false}) {
+    return _withDrive(interactive, (api) async {
+      final files = await _listBackups(api);
+      if (files.isEmpty) return const BackupInfo(exists: false);
       final file = files.first;
       return BackupInfo(
         exists: true,
         fileId: file.id,
         modifiedTime: file.modifiedTime,
-        sizeBytes: file.size != null ? int.tryParse(file.size!) : null,
+        sizeBytes: int.tryParse(file.size ?? ''),
       );
-    } catch (_) {
-      return const BackupInfo(exists: false);
-    }
+    });
   }
 
-  /// Mengunggah file database tally.db lokal ke Google Drive
-  Future<bool> backupToDrive({bool force = false, bool interactive = false}) async {
+  /// Mengunduh [file] ke file sementara lalu memasukkannya ke database lokal.
+  Future<MergeResult> _import(drive.DriveApi api, drive.File file, {required bool replace}) async {
+    final media = await api.files.get(file.id!, downloadOptions: drive.DownloadOptions.fullMedia) as drive.Media;
+    final bytes = await media.stream
+        .fold(BytesBuilder(copy: false), (builder, chunk) => builder..add(chunk))
+        .timeout(const Duration(minutes: 3));
+    final expected = int.tryParse(file.size ?? '');
+    if (expected != null && expected != bytes.length) {
+      throw const SocketException('Unduhan cadangan terputus');
+    }
+
+    final path = join(dirname(await DatabaseHelper.instance.getDatabaseFilePath()), 'tally_download.db');
     try {
-      final isOnline = await hasInternetConnection();
-      if (!isOnline) {
-        throw Exception('Tidak ada koneksi internet.');
-      }
-
-      final driveApi = await _getDriveApi(interactive: interactive);
-      if (driveApi == null) {
-        throw Exception('Belum login ke akun Google.');
-      }
-
-      // Checkpoint WAL agar seluruh transaksi yang di-commit tersimpan di file fisik utama tally.db
+      await File(path).writeAsBytes(bytes.takeBytes(), flush: true);
+      return await DatabaseHelper.instance.importBackup(path, replace: replace);
+    } finally {
       try {
-        final db = await DatabaseHelper.instance.database;
-        await db.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-      } catch (_) {}
-
-      // Cegah menimpa cadangan cloud jika database lokal di HP ini kosong
-      final isLocalEmpty = await DatabaseHelper.instance.isDatabaseEmpty();
-      if (isLocalEmpty && !force) {
-        final remote = await checkRemoteBackup(interactive: interactive);
-        if (remote.exists) {
-          throw Exception(
-            'Data di HP ini masih kosong, sedangkan di Google Drive sudah ada data cadangan Anda. '
-            'Pencadangan dibatalkan untuk melindungi data di cloud. Silakan gunakan "Pulihkan Data".',
-          );
-        }
+        await deleteDatabase(path);
+      } catch (_) {
+        // Hanya file sementara: akan ditimpa pada unduhan berikutnya.
       }
+    }
+  }
 
-      final dbPath = await DatabaseHelper.instance.getDatabaseFilePath();
-      final localFile = File(dbPath);
-      if (!await localFile.exists()) {
-        throw Exception('Database lokal tidak ditemukan.');
-      }
-
-      final fileLength = await localFile.length();
-      final mediaStream = localFile.openRead();
-      final uploadMedia = drive.Media(mediaStream, fileLength);
-
-      // Cek apakah file sudah ada di appDataFolder
-      final fileList = await driveApi.files.list(
-        spaces: 'appDataFolder',
-        q: "name = '$_backupFileName' and trashed = false",
-        orderBy: 'modifiedTime desc',
-        $fields: 'files(id, name, modifiedTime)',
+  /// Data milik akun lama tidak boleh tercampur ke cloud akun lain tanpa persetujuan.
+  Future<void> _claimAccount({required bool accept}) async {
+    final email = (await GoogleAuthService.instance.getCachedUserData())?['email'];
+    final known = (await DatabaseHelper.instance.readSyncState())[_stateAccount];
+    if (email == null || email == known) return;
+    if (known != null && !accept && !await DatabaseHelper.instance.isPristine()) {
+      throw SyncException(
+        SyncFailure.accountChanged,
+        'Data di HP ini milik $known, sedangkan kamu masuk sebagai $email.',
       );
-
-      final files = fileList.files;
-      drive.File uploadedFile;
-      if (files != null && files.isNotEmpty) {
-        // Update file yang ada
-        final existingFileId = files.first.id!;
-        uploadedFile = await driveApi.files.update(
-          drive.File(),
-          existingFileId,
-          uploadMedia: uploadMedia,
-          $fields: 'id, name, modifiedTime',
-        );
-
-        // Bersihkan duplikat file lama jika ada lebih dari 1
-        for (int i = 1; i < files.length; i++) {
-          try {
-            await driveApi.files.delete(files[i].id!);
-          } catch (_) {}
-        }
-      } else {
-        // Buat file baru di appDataFolder
-        final newDriveFile = drive.File()
-          ..name = _backupFileName
-          ..parents = ['appDataFolder'];
-
-        uploadedFile = await driveApi.files.create(
-          newDriveFile,
-          uploadMedia: uploadMedia,
-          $fields: 'id, name, modifiedTime',
-        );
-      }
-
-      await _recordSyncTime(remoteModified: uploadedFile.modifiedTime);
-      return true;
-    } catch (e) {
-      rethrow;
     }
+    await DatabaseHelper.instance.writeSyncState({
+      _stateAccount: email,
+      _stateRemote: null,
+      _stateSyncedSeq: null,
+    });
   }
 
-  /// Helper untuk mengecek jumlah transaksi dari byte array database
-  Future<int> _countTransactionsInBytes(List<int> bytes) async {
-    try {
-      final dbPath = await DatabaseHelper.instance.getDatabaseFilePath();
-      final tempPath = join(dirname(dbPath), 'temp_tally_inspect.db');
-      final tempFile = File(tempPath);
-      await tempFile.writeAsBytes(bytes, flush: true);
-
-      final db = await openReadOnlyDatabase(tempPath);
-      final res = await db.rawQuery('SELECT COUNT(*) as cnt FROM transactions');
-      final count = Sqflite.firstIntValue(res) ?? 0;
-      await db.close();
-
-      if (await tempFile.exists()) {
-        await tempFile.delete();
-      }
-      return count;
-    } catch (_) {
-      return 0;
-    }
-  }
-
-  /// Mengunduh file database dari Google Drive dan menimpa database lokal
-  /// Memiliki fitur pemulihan revisi otomatis jika versi terbaru ternyata kosong.
-  Future<bool> restoreFromDrive({bool interactive = true}) async {
-    try {
-      final isOnline = await hasInternetConnection();
-      if (!isOnline) {
-        throw Exception('Tidak ada koneksi internet.');
-      }
-
-      final driveApi = await _getDriveApi(interactive: interactive);
-      if (driveApi == null) {
-        throw Exception('Belum login ke akun Google.');
-      }
-
-      final fileList = await driveApi.files.list(
-        spaces: 'appDataFolder',
-        q: "name = '$_backupFileName' and trashed = false",
-        orderBy: 'modifiedTime desc',
-        $fields: 'files(id, name, modifiedTime)',
-      );
-
-      final files = fileList.files;
-      if (files == null || files.isEmpty) {
-        throw Exception('Tidak ditemukan file cadangan di Google Drive.');
-      }
-
-      final file = files.first;
-      final fileId = file.id!;
-
-      // Unduh versi head/terbaru
-      final driveMedia = await driveApi.files.get(
-        fileId,
-        downloadOptions: drive.DownloadOptions.fullMedia,
-      ) as drive.Media;
-
-      List<int> downloadedBytes = [];
-      await for (final chunk in driveMedia.stream) {
-        downloadedBytes.addAll(chunk);
-      }
-
-      if (downloadedBytes.isEmpty) {
-        throw Exception('File cadangan di Google Drive kosong.');
-      }
-
-      // Cek apakah revisi terbaru memiliki transaksi
-      int txCount = await _countTransactionsInBytes(downloadedBytes);
-
-      // Jika versi terbaru kosong (misal akibat tertimpa tidak sengaja saat install baru),
-      // cari di daftar revisi sebelumnya yang memiliki transaksi!
-      if (txCount == 0) {
-        try {
-          final revResponse = await driveApi.revisions.list(fileId);
-          final revList = revResponse.revisions ?? [];
-          for (final rev in revList.reversed) {
-            try {
-              final revMedia = await driveApi.revisions.get(
-                fileId,
-                rev.id!,
-                downloadOptions: drive.DownloadOptions.fullMedia,
-              ) as drive.Media;
-
-              final List<int> candidateBytes = [];
-              await for (final chunk in revMedia.stream) {
-                candidateBytes.addAll(chunk);
-              }
-
-              final revCount = await _countTransactionsInBytes(candidateBytes);
-              if (revCount > 0) {
-                downloadedBytes = candidateBytes;
-                txCount = revCount;
-                break;
-              }
-            } catch (_) {}
-          }
-        } catch (_) {}
-      }
-
-      // Tutup koneksi database aktif sebelum menimpa file
-      await DatabaseHelper.instance.closeDatabase();
-
-      final dbPath = await DatabaseHelper.instance.getDatabaseFilePath();
-      final localFile = File(dbPath);
-      final journalFile = File('$dbPath-journal');
-      final walFile = File('$dbPath-wal');
-      final shmFile = File('$dbPath-shm');
-
-      if (await journalFile.exists()) {
-        try { await journalFile.delete(); } catch (_) {}
-      }
-      if (await walFile.exists()) {
-        try { await walFile.delete(); } catch (_) {}
-      }
-      if (await shmFile.exists()) {
-        try { await shmFile.delete(); } catch (_) {}
-      }
-
-      await localFile.writeAsBytes(downloadedBytes, flush: true);
-
-      // Buka kembali database setelah ditimpa
-      await DatabaseHelper.instance.reopenDatabase();
-
-      await _recordSyncTime(remoteModified: file.modifiedTime);
-      _dataUpdatedController.add(null);
-      return true;
-    } catch (e) {
-      rethrow;
-    }
-  }
-
-  /// Sinkronisasi dua arah yang cerdas antara HP lokal dan Google Drive:
-  /// 1. Jika HP lokal kosong dan cloud ada data -> otomatis pulihkan dari Google Drive.
-  /// 2. Jika cloud memiliki perubahan lebih baru dan HP lokal tidak ada perubahan offline -> pulihkan dari cloud.
-  /// 3. Jika cloud dan HP lokal sama-sama memiliki perubahan baru -> lakukan Smart Merge (gabungkan keduanya).
-  /// 4. Jika HP lokal memiliki perubahan dan cloud belum diperbarui -> unggah ke Google Drive.
-  Future<bool> syncWithDrive({bool interactive = false}) async {
-    try {
-      final isOnline = await hasInternetConnection();
-      if (!isOnline) {
-        if (interactive) throw Exception('Tidak ada koneksi internet.');
-        return false;
-      }
-
-      final driveApi = await _getDriveApi(interactive: interactive);
-      if (driveApi == null) {
-        if (interactive) throw Exception('Belum login ke akun Google.');
-        return false;
-      }
-
-      final remote = await checkRemoteBackup(interactive: interactive);
-      final isLocalEmpty = await DatabaseHelper.instance.isDatabaseEmpty();
-      final localTxCount = await DatabaseHelper.instance.getTransactionCount();
-      final hasPending = await hasPendingChanges();
-
-      final prefs = await SharedPreferences.getInstance();
-      final lastRemoteModifiedEpoch = prefs.getInt(_prefKeyLastRemoteModified);
-      final lastRemoteModified = lastRemoteModifiedEpoch != null
-          ? DateTime.fromMillisecondsSinceEpoch(lastRemoteModifiedEpoch)
-          : null;
-
-      // Kasus 1: Di cloud belum ada cadangan sama sekali
-      if (!remote.exists) {
-        if (!isLocalEmpty || localTxCount > 0) {
-          return await backupToDrive(force: true, interactive: interactive);
-        }
+  /// Menggabungkan cloud dan HP ini, lalu mengunggah hasilnya jika cloud ketinggalan.
+  ///
+  /// Jika [interactive] false (latar belakang), kegagalan mengembalikan false dan tersimpan di
+  /// [lastError]. [acceptAccount] menyetujui penggabungan dengan akun Google yang berbeda.
+  Future<bool> syncWithDrive({bool interactive = false, bool acceptAccount = false}) {
+    return _exclusive(() async {
+      try {
+        await _withDrive(interactive, (api) => _sync(api, acceptAccount: acceptAccount));
+        _lastError = null;
         return true;
+      } on SyncException catch (e) {
+        _lastError = e;
+        if (interactive) rethrow;
+        return false;
       }
+    });
+  }
 
-      // Kasus 2: Di cloud ada cadangan, tapi database lokal masih kosong (HP baru / fresh install)
-      if (isLocalEmpty || localTxCount == 0) {
-        final restored = await restoreFromDrive(interactive: interactive);
-        return restored;
-      }
+  Future<void> _sync(drive.DriveApi api, {required bool acceptAccount}) async {
+    final db = DatabaseHelper.instance;
+    await _claimAccount(accept: acceptAccount);
 
-      // Kasus 3: Bandingkan modifiedTime remote dengan yang terakhir tersinkron di HP ini
-      final isRemoteNewer = remote.modifiedTime != null &&
-          (lastRemoteModified == null ||
-              remote.modifiedTime!.isAfter(lastRemoteModified.add(const Duration(seconds: 2))));
-
-      if (isRemoteNewer) {
-        if (!hasPending) {
-          // Cloud diperbarui dari HP lain dan HP ini tidak memiliki transaksi tertunda -> unduh langsung
-          final restored = await restoreFromDrive(interactive: interactive);
-          return restored;
-        } else {
-          // Keduanya punya transaksi baru -> Smart Merge!
-          return await _mergeAndSyncWithDrive(driveApi, remote.fileId!, interactive: interactive);
-        }
+    for (var attempt = 0; attempt < 4; attempt++) {
+      final files = await _listBackups(api);
+      final signature = _signature(files);
+      final bool cloudBehind;
+      if (files.isEmpty) {
+        cloudBehind = !await db.isPristine();
+      } else if (signature == (await db.readSyncState())[_stateRemote]) {
+        cloudBehind = await hasPendingChanges();
       } else {
-        if (hasPending) {
-          // HP ini punya perubahan baru yang belum terunggah -> unggah
-          return await backupToDrive(force: true, interactive: interactive);
-        } else {
-          // Sudah identik
-          await _recordSyncTime(remoteModified: remote.modifiedTime);
-          return true;
-        }
-      }
-    } catch (e) {
-      if (interactive) rethrow;
-      return false;
-    }
-  }
-
-  Future<bool> _mergeAndSyncWithDrive(
-    drive.DriveApi driveApi,
-    String fileId, {
-    bool interactive = false,
-  }) async {
-    final dbPath = await DatabaseHelper.instance.getDatabaseFilePath();
-    final tempPath = join(dirname(dbPath), 'temp_remote_merge.db');
-    final tempFile = File(tempPath);
-
-    try {
-      final driveMedia = await driveApi.files.get(
-        fileId,
-        downloadOptions: drive.DownloadOptions.fullMedia,
-      ) as drive.Media;
-
-      List<int> downloadedBytes = [];
-      await for (final chunk in driveMedia.stream) {
-        downloadedBytes.addAll(chunk);
+        cloudBehind = await _mergeAll(api, files);
       }
 
-      if (downloadedBytes.isNotEmpty) {
-        await tempFile.writeAsBytes(downloadedBytes, flush: true);
-        await DatabaseHelper.instance.mergeExternalDatabase(tempPath);
-        _dataUpdatedController.add(null);
-      }
-
-      // Setelah merge selesai, unggah database gabungan ke Google Drive
-      return await backupToDrive(force: true, interactive: interactive);
-    } finally {
-      if (await tempFile.exists()) {
-        try {
-          await tempFile.delete();
-        } catch (_) {}
-      }
-    }
-  }
-
-  /// Sinkronisasi otomatis di latar belakang dengan debounce & retry saat online
-  void triggerBackgroundSync({bool immediate = false, bool isDataChange = true}) {
-    if (isDataChange) {
-      unawaited(_setPendingChanges(true));
-    }
-
-    _debounceTimer?.cancel();
-
-    if (immediate) {
-      unawaited(_executeBackgroundSync());
-    } else {
-      // Debounce 2.5 detik agar aksi beruntun (misal tambah transaksi berturut-turut) digabung menjadi 1 kali sync
-      _debounceTimer = Timer(const Duration(milliseconds: 2500), () {
-        unawaited(_executeBackgroundSync());
-      });
-    }
-  }
-
-  Future<void> _executeBackgroundSync() async {
-    if (_isSyncRunning) return;
-
-    try {
-      _isSyncRunning = true;
-
-      // 1. Pastikan akun terhubung
-      final isLogged = await GoogleAuthService.instance.isLoggedIn();
-      if (!isLogged) return;
-
-      // 2. Cek koneksi internet
-      final isOnline = await hasInternetConnection();
-      if (!isOnline) {
-        // Tetap tandai ada pending changes jika tadi offline
-        return;
-      }
-
-      // 3. Beritahu UI bahwa sinkronisasi sedang berjalan
-      _currentProgress = SyncProgress.syncing;
-      _syncProgressController.add(SyncProgress.syncing);
-
-      final success = await syncWithDrive(interactive: false);
-      if (success) {
-        _currentProgress = SyncProgress.success;
-        _syncProgressController.add(SyncProgress.success);
-
-        // Kembalikan ke idle setelah 2.5 detik
-        Future.delayed(const Duration(milliseconds: 2500), () {
-          if (_currentProgress == SyncProgress.success) {
-            _currentProgress = SyncProgress.idle;
-            _syncProgressController.add(SyncProgress.idle);
-          }
+      if (cloudBehind) {
+        final copy = await db.snapshot();
+        // HP lain mengunggah sejak pemeriksaan tadi: gabungkan dulu.
+        if (_signature(await _listBackups(api)) != signature) continue;
+        final uploaded = await _upload(api, copy.bytes, files);
+        await db.writeSyncState({
+          _stateRemote: _signature([uploaded]),
+          _stateSyncedSeq: '${copy.changeSeq}',
         });
-      } else {
-        _currentProgress = SyncProgress.idle;
-        _syncProgressController.add(SyncProgress.idle);
       }
-    } catch (_) {
-      _currentProgress = SyncProgress.idle;
-      _syncProgressController.add(SyncProgress.idle);
-    } finally {
-      _isSyncRunning = false;
+      await db.writeSyncState({_stateLastSync: '${DateTime.now().millisecondsSinceEpoch}'});
+      return;
     }
+    throw const SyncException(SyncFailure.other, 'HP lain sedang menyinkronkan. Coba lagi sebentar.');
+  }
+
+  /// Menggabungkan semua file cadangan. True jika cloud perlu diunggah ulang.
+  Future<bool> _mergeAll(drive.DriveApi api, List<drive.File> files) async {
+    final db = DatabaseHelper.instance;
+    var behind = files.length > 1;
+    MergeResult? last;
+    for (final file in files.reversed) {
+      try {
+        last = await _import(api, file, replace: false);
+        behind = behind || last.remoteBehind;
+        if (last.localChanged) _dataUpdatedController.add(null);
+      } on BackupUnreadableException {
+        // Cadangan rusak hanya boleh diganti jika HP ini punya data untuk menggantikannya.
+        if (await db.isPristine()) {
+          throw const SyncException(SyncFailure.other, 'File cadangan di Google Drive rusak dan tidak bisa dibaca.');
+        }
+        behind = true;
+      }
+    }
+    await db.writeSyncState({
+      _stateRemote: _signature(files),
+      if (!behind) _stateSyncedSeq: '${last!.changeSeq}',
+    });
+    return behind;
+  }
+
+  Future<drive.File> _upload(drive.DriveApi api, List<int> bytes, List<drive.File> existing) async {
+    const fields = 'id, name, modifiedTime';
+    final media = drive.Media(Stream.value(bytes), bytes.length);
+    // Batas unggah sekali kirim di Drive adalah 5 MB.
+    final options = bytes.length > 4 * 1024 * 1024 ? drive.ResumableUploadOptions() : drive.UploadOptions.defaultOptions;
+    final request = existing.isEmpty
+        ? api.files.create(
+            drive.File()
+              ..name = _backupFileName
+              ..parents = ['appDataFolder'],
+            uploadMedia: media,
+            uploadOptions: options,
+            $fields: fields,
+          )
+        : api.files.update(
+            drive.File(),
+            existing.first.id!,
+            uploadMedia: media,
+            uploadOptions: options,
+            $fields: fields,
+          );
+    final uploaded = await request.timeout(const Duration(minutes: 5));
+
+    // Isi file lain sudah ikut digabung, jadi aman dihapus.
+    for (final file in existing.skip(1)) {
+      try {
+        await api.files.delete(file.id!);
+      } catch (_) {}
+    }
+    return uploaded;
+  }
+
+  /// Membuang data di HP ini dan menggantinya dengan cadangan terbaru di cloud.
+  Future<void> restoreFromDrive({bool interactive = true}) {
+    return _exclusive(() async {
+      try {
+        await _withDrive(interactive, (api) async {
+          final files = await _listBackups(api);
+          if (files.isEmpty) {
+            throw const SyncException(SyncFailure.other, 'Belum ada cadangan di Google Drive.');
+          }
+          final MergeResult result;
+          try {
+            result = await _import(api, files.first, replace: true);
+          } on BackupUnreadableException {
+            throw const SyncException(
+              SyncFailure.other,
+              'File cadangan di Google Drive rusak. Data di HP ini tidak diubah.',
+            );
+          }
+          final single = files.length == 1;
+          await DatabaseHelper.instance.writeSyncState({
+            _stateAccount: (await GoogleAuthService.instance.getCachedUserData())?['email'],
+            _stateRemote: single ? _signature(files) : null,
+            _stateSyncedSeq: single ? '${result.changeSeq}' : null,
+            _stateLastSync: '${DateTime.now().millisecondsSinceEpoch}',
+          });
+          _dataUpdatedController.add(null);
+        });
+        _lastError = null;
+      } on SyncException catch (e) {
+        _lastError = e;
+        rethrow;
+      }
+    });
+  }
+
+  /// Sinkron otomatis di latar belakang. Tanpa [immediate], perubahan beruntun digabung
+  /// menjadi satu sinkron setelah 2,5 detik.
+  void triggerBackgroundSync({bool immediate = false}) {
+    _debounceTimer?.cancel();
+    if (immediate) {
+      unawaited(_runBackgroundSync());
+    } else {
+      _debounceTimer = Timer(const Duration(milliseconds: 2500), () => unawaited(_runBackgroundSync()));
+    }
+  }
+
+  Future<void> _runBackgroundSync() async {
+    // Satu antrean cukup: sinkron yang menunggu akan membawa semua perubahan sampai saat itu.
+    if (_backgroundQueued) return;
+    _backgroundQueued = true;
+    try {
+      await _exclusive(() async => _backgroundQueued = false);
+      if (!await GoogleAuthService.instance.isLoggedIn()) return;
+      _emit(SyncProgress.syncing);
+      final success = await syncWithDrive();
+      _emit(success ? SyncProgress.success : SyncProgress.error);
+      _emit(SyncProgress.idle);
+    } catch (_) {
+      _backgroundQueued = false;
+      _emit(SyncProgress.idle);
+    }
+  }
+
+  void _emit(SyncProgress progress) {
+    _currentProgress = progress;
+    _progress.add(progress);
   }
 }

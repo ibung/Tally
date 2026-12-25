@@ -3,14 +3,36 @@ import 'dart:math' as math;
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/shared/models/transaction_model.dart';
 
+/// Cara memilih periode pembanding, supaya bulan yang baru berjalan tidak dibandingkan
+/// dengan satu bulan penuh.
+enum ReportComparison {
+  /// 1–7 Nov dibandingkan dengan 1–7 Okt; November penuh dengan Oktober penuh.
+  lastMonth,
+
+  /// 1 Jan–7 Nov dibandingkan dengan tanggal yang sama tahun lalu.
+  lastYear,
+
+  /// Jumlah hari yang sama tepat sebelumnya.
+  precedingDays,
+}
+
 /// Rentang tanggal laporan (inklusif di kedua ujung, berbasis tanggal lokal).
 class ReportPeriod {
   final DateTime start;
   final DateTime end;
+  final ReportComparison comparison;
 
-  ReportPeriod({required DateTime start, required DateTime end})
+  /// Tanpa [comparison], pembandingnya ditebak dari bentuk rentangnya.
+  ReportPeriod({required DateTime start, required DateTime end, ReportComparison? comparison})
       : start = DateTime(start.year, start.month, start.day),
-        end = DateTime(end.year, end.month, end.day);
+        end = DateTime(end.year, end.month, end.day),
+        comparison = comparison ?? _guess(start, end);
+
+  static ReportComparison _guess(DateTime start, DateTime end) {
+    if (start.day != 1 || start.year != end.year) return ReportComparison.precedingDays;
+    if (start.month == end.month) return ReportComparison.lastMonth;
+    return start.month == 1 ? ReportComparison.lastYear : ReportComparison.precedingDays;
+  }
 
   factory ReportPeriod.thisMonth(DateTime now) =>
       ReportPeriod(start: DateTime(now.year, now.month, 1), end: now);
@@ -20,11 +42,17 @@ class ReportPeriod {
         end: DateTime(now.year, now.month, 0),
       );
 
-  factory ReportPeriod.last3Months(DateTime now) =>
-      ReportPeriod(start: DateTime(now.year, now.month - 2, 1), end: now);
+  factory ReportPeriod.last3Months(DateTime now) => ReportPeriod(
+        start: DateTime(now.year, now.month - 2, 1),
+        end: now,
+        comparison: ReportComparison.precedingDays,
+      );
 
-  factory ReportPeriod.thisYear(DateTime now) =>
-      ReportPeriod(start: DateTime(now.year, 1, 1), end: now);
+  factory ReportPeriod.thisYear(DateTime now) => ReportPeriod(
+        start: DateTime(now.year, 1, 1),
+        end: now,
+        comparison: ReportComparison.lastYear,
+      );
 
   String get startKey => DateFormatter.toLocalDate(start);
   String get endKey => DateFormatter.toLocalDate(end);
@@ -40,41 +68,27 @@ class ReportPeriod {
       ? DateFormatter.formatDate(start)
       : '${DateFormatter.formatDate(start)} – ${DateFormatter.formatDate(end)}';
 
-  /// Periode pembanding yang sebanding, supaya bulan yang baru berjalan tidak
-  /// dibandingkan dengan satu bulan penuh:
-  /// - 1–7 Nov dibandingkan dengan 1–7 Okt; November penuh dengan Oktober penuh
-  /// - 1 Jan–7 Nov dibandingkan dengan tanggal yang sama tahun lalu
-  /// - rentang lainnya dibandingkan dengan jumlah hari yang sama tepat sebelumnya
   ReportPeriod get previous {
-    if (start.day == 1 && start.year == end.year) {
-      if (start.month == end.month) {
+    switch (comparison) {
+      case ReportComparison.lastMonth:
         final isFullMonth = end.day == _daysInMonth(end.year, end.month);
         final prevDays = _daysInMonth(start.year, start.month - 1);
         return ReportPeriod(
           start: DateTime(start.year, start.month - 1, 1),
-          end: DateTime(
-            start.year,
-            start.month - 1,
-            isFullMonth ? prevDays : math.min(end.day, prevDays),
-          ),
+          end: DateTime(start.year, start.month - 1, isFullMonth ? prevDays : math.min(end.day, prevDays)),
         );
-      }
-      if (start.month == 1) {
+      case ReportComparison.lastYear:
         final lastYear = start.year - 1;
         return ReportPeriod(
           start: DateTime(lastYear, 1, 1),
-          end: DateTime(
-            lastYear,
-            end.month,
-            math.min(end.day, _daysInMonth(lastYear, end.month)),
-          ),
+          end: DateTime(lastYear, end.month, math.min(end.day, _daysInMonth(lastYear, end.month))),
         );
-      }
+      case ReportComparison.precedingDays:
+        return ReportPeriod(
+          start: DateTime(start.year, start.month, start.day - dayCount),
+          end: DateTime(start.year, start.month, start.day - 1),
+        );
     }
-    return ReportPeriod(
-      start: DateTime(start.year, start.month, start.day - dayCount),
-      end: DateTime(start.year, start.month, start.day - 1),
-    );
   }
 
   static int _daysInMonth(int year, int month) =>
@@ -204,7 +218,13 @@ class ReportData {
 
   int get net => totalIncome - totalExpense;
 
-  int get averageDailyExpense => (totalExpense / period.dayCount).round();
+  /// Hari yang belum lewat tidak ikut membagi, supaya rata-ratanya tidak tampak lebih hemat.
+  int get averageDailyExpense {
+    final today = DateTime(generatedAt.year, generatedAt.month, generatedAt.day);
+    final running = !today.isBefore(period.start) && today.isBefore(period.end);
+    final days = running ? ReportPeriod(start: period.start, end: today).dayCount : period.dayCount;
+    return (totalExpense / days).round();
+  }
 
   /// Porsi pemasukan yang tersisa; null bila tidak ada pemasukan.
   double? get savingsRate => totalIncome > 0 ? net / totalIncome : null;

@@ -1,6 +1,8 @@
+import 'package:sqflite/sqflite.dart';
 import 'package:tally/core/database/database_helper.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/shared/models/budget_model.dart';
+import 'package:tally/shared/models/transaction_model.dart';
 
 class BudgetRepository {
   final DatabaseHelper _db;
@@ -13,124 +15,75 @@ class BudgetRepository {
     String? forLocalDate,
   }) async {
     final database = await _db.database;
-    final where = includeInactive ? null : 'is_active = 1';
     final maps = await database.query(
       'daily_budgets',
-      where: where,
-      orderBy: 'name ASC',
+      where: includeInactive ? null : 'is_active = 1',
+      orderBy: 'name COLLATE NOCASE ASC',
     );
-
-    final forDate = forLocalDate != null
-        ? DateFormatter.parseLocalDate(forLocalDate)
-        : DateTime.now();
-
-    final monthSpentById = await _monthSpentByBudget(database, forDate);
-
-    final list = <DailyBudgetModel>[];
-    for (final map in maps) {
-      final id = map['id'] as String;
-      final budget = DailyBudgetModel.fromMap(map, forDate: forDate);
-      int spent = 0;
-      if (forLocalDate != null) {
-        spent = await _calculateSpent(
-          database,
-          id,
-          budget.period,
-          budget.startDate,
-          budget.endDate,
-          forLocalDate,
-        );
-      }
-      list.add(budget.copyWith(spent: spent, monthSpent: monthSpentById[id] ?? 0));
-    }
-    return list;
-  }
-
-  /// Total pengeluaran per kuota selama bulan kalender dari [forDate], dalam satu query.
-  Future<Map<String, int>> _monthSpentByBudget(dynamic database, DateTime forDate) async {
-    final monthStart = DateFormatter.toLocalDate(DateTime(forDate.year, forDate.month, 1));
-    final monthEnd = DateFormatter.toLocalDate(DateTime(forDate.year, forDate.month + 1, 0));
-    final rows = await database.rawQuery('''
-      SELECT budget_id, COALESCE(SUM(amount), 0) as total
-      FROM transactions
-      WHERE budget_id IS NOT NULL AND type = 'expense'
-        AND local_date >= ? AND local_date <= ?
-        AND (note IS NULL OR LOWER(note) NOT LIKE '%koreksi saldo%')
-      GROUP BY budget_id
-    ''', [monthStart, monthEnd]);
-    return {
-      for (final row in rows)
-        row['budget_id'] as String: (row['total'] as num?)?.toInt() ?? 0,
-    };
+    return _withUsage(database, maps, forLocalDate);
   }
 
   Future<DailyBudgetModel?> getById(String id, {String? forLocalDate}) async {
     final database = await _db.database;
-    final maps = await database.query(
-      'daily_budgets',
-      where: 'id = ?',
-      whereArgs: [id],
-    );
-    if (maps.isEmpty) return null;
-
-    final forDate = forLocalDate != null
-        ? DateFormatter.parseLocalDate(forLocalDate)
-        : DateTime.now();
-
-    final budget = DailyBudgetModel.fromMap(maps.first, forDate: forDate);
-    final monthSpent = (await _monthSpentByBudget(database, forDate))[id] ?? 0;
-    int spent = 0;
-    if (forLocalDate != null) {
-      spent = await _calculateSpent(
-        database,
-        id,
-        budget.period,
-        budget.startDate,
-        budget.endDate,
-        forLocalDate,
-      );
-    }
-
-    return budget.copyWith(spent: spent, monthSpent: monthSpent);
+    final maps = await database.query('daily_budgets', where: 'id = ?', whereArgs: [id]);
+    return (await _withUsage(database, maps, forLocalDate)).firstOrNull;
   }
 
-  Future<int> _calculateSpent(
-    dynamic database,
-    String id,
-    BudgetPeriod period,
-    String cycleStartDate,
-    String? cycleEndDate,
-    String forLocalDate,
+  /// Melengkapi kuota dengan pemakaiannya pada [forLocalDate] (bawaan: hari ini).
+  Future<List<DailyBudgetModel>> _withUsage(
+    Database database,
+    List<Map<String, Object?>> maps,
+    String? forLocalDate,
   ) async {
-    if (period == BudgetPeriod.daily) {
-      // Harian: Dihitung per hari untuk tanggal yang sedang dipantau (forLocalDate)
-      final spentRes = await database.rawQuery('''
-        SELECT COALESCE(SUM(amount), 0) as total
-        FROM transactions
-        WHERE budget_id = ? AND local_date = ? AND type = 'expense'
-          AND (note IS NULL OR LOWER(note) NOT LIKE '%koreksi saldo%')
-      ''', [id, forLocalDate]);
-      return (spentRes.first['total'] as num?)?.toInt() ?? 0;
-    } else {
-      // Bulanan: Melacak transaksi pengeluaran dalam rentang siklus aktif
-      List<dynamic> args;
-      String dateFilter;
-      if (cycleEndDate != null && cycleEndDate.isNotEmpty) {
-        dateFilter = 'local_date >= ? AND local_date <= ?';
-        args = [id, cycleStartDate, cycleEndDate];
-      } else {
-        dateFilter = 'local_date >= ?';
-        args = [id, cycleStartDate];
-      }
+    final day = forLocalDate != null ? DateFormatter.parseLocalDate(forLocalDate) : DateTime.now();
+    final monthStart = DateTime(day.year, day.month, 1);
+    final monthEnd = DateTime(day.year, day.month + 1, 0);
+    final onDay = await _spent(database, day, day);
+    final inMonth = await _spent(database, monthStart, monthEnd);
+    final ahead = await _usedAhead(database, day, monthEnd);
 
-      final spentRes = await database.rawQuery('''
-        SELECT COALESCE(SUM(amount), 0) as total
+    return [
+      for (final map in maps)
+        () {
+          final budget = DailyBudgetModel.fromMap(map, forDate: day);
+          final monthSpent = inMonth[budget.id] ?? 0;
+          return budget.copyWith(
+            spent: budget.isMonthly ? monthSpent : onDay[budget.id] ?? 0,
+            monthSpent: monthSpent,
+            usedAhead: ahead[budget.id] ?? 0,
+          );
+        }(),
+    ];
+  }
+
+  /// Pengeluaran per kuota dari tanggal [from] s/d [to].
+  Future<Map<String, int>> _spent(Database database, DateTime from, DateTime to) async {
+    final rows = await database.rawQuery('''
+      SELECT budget_id, SUM(amount) AS total
+      FROM transactions
+      WHERE budget_id IS NOT NULL AND type = 'expense'
+        AND local_date BETWEEN ? AND ? AND ${TransactionModel.notCorrectionSql()}
+      GROUP BY budget_id
+    ''', [DateFormatter.toLocalDate(from), DateFormatter.toLocalDate(to)]);
+    return {for (final r in rows) r['budget_id'] as String: (r['total'] as num).toInt()};
+  }
+
+  /// Jatah harian yang sudah terpakai dari [from] s/d [to], per hari paling banyak sebesar limit:
+  /// kelebihan satu hari tidak mengurangi jatah hari lain.
+  Future<Map<String, int>> _usedAhead(Database database, DateTime from, DateTime to) async {
+    final rows = await database.rawQuery('''
+      SELECT day.budget_id, SUM(MIN(day.total, b.daily_limit)) AS used
+      FROM (
+        SELECT budget_id, local_date, SUM(amount) AS total
         FROM transactions
-        WHERE budget_id = ? AND $dateFilter AND type = 'expense'
-          AND (note IS NULL OR LOWER(note) NOT LIKE '%koreksi saldo%')
-      ''', args);
-      return (spentRes.first['total'] as num?)?.toInt() ?? 0;
-    }
+        WHERE budget_id IS NOT NULL AND type = 'expense'
+          AND local_date BETWEEN ? AND ? AND ${TransactionModel.notCorrectionSql()}
+        GROUP BY budget_id, local_date
+      ) day
+      JOIN daily_budgets b ON b.id = day.budget_id AND day.local_date >= b.start_date
+      GROUP BY day.budget_id
+    ''', [DateFormatter.toLocalDate(from), DateFormatter.toLocalDate(to)]);
+    return {for (final r in rows) r['budget_id'] as String: (r['used'] as num).toInt()};
   }
 
   Future<int> insert(DailyBudgetModel budget) async {
@@ -154,7 +107,7 @@ class BudgetRepository {
       'daily_budgets',
       {
         'is_active': isActive ? 1 : 0,
-        'updated_at': DateTime.now().toIso8601String(),
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
       },
       where: 'id = ?',
       whereArgs: [id],

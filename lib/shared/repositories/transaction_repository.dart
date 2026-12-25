@@ -25,6 +25,8 @@ class TransactionRepository {
     LEFT JOIN daily_budgets b ON t.budget_id = b.id
   ''';
 
+  /// Transaksi terbaru lebih dulu. Bawaannya tanpa batas ([limit] -1): total di layar dihitung
+  /// dari daftar ini, jadi batas diam-diam akan membuat totalnya kurang.
   Future<List<TransactionModel>> getAll({
     String? walletId,
     String? type,
@@ -33,7 +35,7 @@ class TransactionRepository {
     String? endDate, // YYYY-MM-DD
     String? searchQuery,
     String? categoryId, // kUncategorizedCategoryId = transaksi tanpa kategori
-    int limit = 100,
+    int limit = -1,
     int offset = 0,
   }) async {
     final database = await _db.database;
@@ -48,8 +50,7 @@ class TransactionRepository {
       conditions.add('t.type = ?');
       args.add(type);
       // Filter tipe spesifik (pemasukan / pengeluaran) tidak menyertakan koreksi saldo
-      conditions.add('(t.note IS NULL OR LOWER(t.note) NOT LIKE ?)');
-      args.add('%koreksi saldo%');
+      conditions.add(TransactionModel.notCorrectionSql('t'));
     }
     if (localDate != null) {
       conditions.add('t.local_date = ?');
@@ -70,14 +71,16 @@ class TransactionRepository {
       args.add(categoryId);
     }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
-      conditions.add('(t.note LIKE ? OR c.name LIKE ? OR w.name LIKE ?)');
-      final pattern = '%${searchQuery.trim()}%';
-      args.addAll([pattern, pattern, pattern]);
+      const columns = ['t.note', 'c.name', 'w.name', 'sw.name', 'dw.name'];
+      conditions.add('(${columns.map((c) => "$c LIKE ? ESCAPE '!'").join(' OR ')})');
+      // % dan _ punya arti khusus di LIKE, padahal pengguna mencarinya apa adanya
+      final literal = searchQuery.trim().replaceAllMapped(RegExp('[!%_]'), (m) => '!${m[0]}');
+      args.addAll(List.filled(columns.length, '%$literal%'));
     }
 
     final where = conditions.isNotEmpty ? 'WHERE ${conditions.join(' AND ')}' : '';
     final maps = await database.rawQuery(
-      '$_joinedQuery $where ORDER BY t.occurred_at DESC LIMIT ? OFFSET ?',
+      '$_joinedQuery $where ORDER BY t.occurred_at DESC, t.created_at DESC, t.rowid DESC LIMIT ? OFFSET ?',
       [...args, limit, offset],
     );
 
@@ -127,28 +130,12 @@ class TransactionRepository {
         COALESCE(SUM(CASE WHEN t.type = 'income' THEN t.amount ELSE 0 END), 0) as total_income,
         COALESCE(SUM(CASE WHEN t.type = 'expense' THEN t.amount ELSE 0 END), 0) as total_expense
       FROM transactions t
-      LEFT JOIN wallets w ON t.wallet_id = w.id
-      WHERE t.local_date = ? 
-        AND (w.id IS NULL OR w.is_archived = 0)
-        AND (t.note IS NULL OR LOWER(t.note) NOT LIKE '%koreksi saldo%')
+      WHERE t.local_date = ? AND ${TransactionModel.notCorrectionSql('t')}
     ''', [localDate]);
 
     return (
       income: (result.first['total_income'] as num?)?.toInt() ?? 0,
       expense: (result.first['total_expense'] as num?)?.toInt() ?? 0,
     );
-  }
-
-  /// Menghitung total pengeluaran untuk suatu kuota pada tanggal tertentu (PRD Bab 7)
-  Future<int> getBudgetSpentForDate(String budgetId, String localDate) async {
-    final database = await _db.database;
-    final result = await database.rawQuery('''
-      SELECT COALESCE(SUM(amount), 0) as total
-      FROM transactions
-      WHERE budget_id = ? AND local_date = ? AND type = 'expense'
-        AND (note IS NULL OR LOWER(note) NOT LIKE '%koreksi saldo%')
-    ''', [budgetId, localDate]);
-
-    return (result.first['total'] as num?)?.toInt() ?? 0;
   }
 }

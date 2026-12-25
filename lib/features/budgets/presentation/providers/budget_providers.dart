@@ -1,9 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/shared/models/budget_model.dart';
 import 'package:tally/shared/repositories/budget_repository.dart';
-import 'package:tally/core/services/drive_sync_service.dart';
+import 'package:tally/shared/providers/ledger.dart';
+import 'package:tally/shared/providers/today_provider.dart';
+import 'package:tally/shared/models/transaction_model.dart';
+import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
 import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
 
 final budgetRepositoryProvider = Provider<BudgetRepository>((ref) {
@@ -11,29 +16,18 @@ final budgetRepositoryProvider = Provider<BudgetRepository>((ref) {
 });
 
 /// Tanggal lokal acuan untuk memantau kuota (default: hari ini)
-final selectedDateForBudgetsProvider = StateProvider<DateTime>((ref) {
-  return DateTime.now();
-});
+final selectedDateForBudgetsProvider = selectedDateProvider();
 
-class BudgetsNotifier extends AsyncNotifier<List<DailyBudgetModel>> {
+class BudgetsNotifier extends AsyncNotifier<List<DailyBudgetModel>>
+    with LedgerNotifier<List<DailyBudgetModel>> {
   static const _uuid = Uuid();
 
   @override
   Future<List<DailyBudgetModel>> build() async {
     final date = ref.watch(selectedDateForBudgetsProvider);
-    final localDate = DateFormatter.toLocalDate(date);
-    return _fetchBudgets(localDate);
-  }
-
-  Future<List<DailyBudgetModel>> _fetchBudgets(String localDate) async {
-    final repo = ref.read(budgetRepositoryProvider);
-    return repo.getAll(includeInactive: true, forLocalDate: localDate);
-  }
-
-  Future<void> refresh() async {
-    final date = ref.read(selectedDateForBudgetsProvider);
-    final localDate = DateFormatter.toLocalDate(date);
-    state = await AsyncValue.guard(() => _fetchBudgets(localDate));
+    return ref
+        .read(budgetRepositoryProvider)
+        .getAll(includeInactive: true, forLocalDate: DateFormatter.toLocalDate(date));
   }
 
   Future<void> createBudget({
@@ -60,8 +54,7 @@ class BudgetsNotifier extends AsyncNotifier<List<DailyBudgetModel>> {
     );
 
     await repo.insert(budget);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    await commitChange();
   }
 
   Future<void> updateBudget({
@@ -73,35 +66,32 @@ class BudgetsNotifier extends AsyncNotifier<List<DailyBudgetModel>> {
     String? endDate,
   }) async {
     final repo = ref.read(budgetRepositoryProvider);
-    final current = state.valueOrNull?.firstWhere((b) => b.id == id);
-    if (current == null) return;
+    final current = await repo.getById(id);
+    if (current == null) throw const LedgerException('Kuota ini sudah dihapus di HP lain.');
 
-    final updated = current.copyWith(
+    // Bukan copyWith: tanggal akhir lama harus hilang saat bulanan diubah menjadi harian.
+    await repo.update(DailyBudgetModel(
+      id: current.id,
       name: name.trim(),
       dailyLimit: dailyLimit,
-      period: period ?? current.period,
-      startDate: startDate ?? current.startDate,
+      startDate: startDate ?? current.baseStartDate ?? current.startDate,
       endDate: endDate,
+      period: period ?? current.period,
+      isActive: current.isActive,
+      createdAt: current.createdAt,
       updatedAt: DateTime.now(),
-    );
-
-    await repo.update(updated);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    ));
+    await commitChange();
   }
 
   Future<void> toggleActive(String id, bool isActive) async {
-    final repo = ref.read(budgetRepositoryProvider);
-    await repo.setActive(id, isActive);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    await ref.read(budgetRepositoryProvider).setActive(id, isActive);
+    await commitChange();
   }
 
   Future<void> deleteBudget(String id) async {
-    final repo = ref.read(budgetRepositoryProvider);
-    await repo.delete(id);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    await ref.read(budgetRepositoryProvider).delete(id);
+    await commitChange();
   }
 }
 
@@ -125,7 +115,8 @@ class BudgetMonthSummary {
   /// Kelebihan pengeluaran kuota yang ditutup dari Tabungan/Sisa.
   final int deficitsCovered;
 
-  /// Rencana kuota yang belum terpakai (per kuota, tidak pernah negatif).
+  /// Rencana kuota yang masih akan dipakai mulai tanggal acuan s/d akhir bulan (per kuota,
+  /// tidak pernah negatif). Lihat [DailyBudgetModel.pendingFrom].
   final int pendingPlan;
 
   const BudgetMonthSummary({
@@ -139,18 +130,15 @@ class BudgetMonthSummary {
   int get remaining => totalLimit - totalSpent;
   bool get hasDeficitCovered => deficitsCovered > 0;
 
-  /// Hanya kuota aktif yang dihitung.
-  factory BudgetMonthSummary.from(Iterable<DailyBudgetModel> budgets, DateTime month) {
+  /// Hanya kuota aktif yang dihitung. [date] adalah tanggal acuan [budgets] dibaca.
+  factory BudgetMonthSummary.from(Iterable<DailyBudgetModel> budgets, DateTime date) {
     var limit = 0, spent = 0, deficits = 0, pending = 0;
     for (final b in budgets.where((b) => b.isActive)) {
-      final plan = b.planForMonth(month);
+      final plan = b.planForMonth(date);
       limit += plan;
       spent += b.monthSpent;
-      if (b.monthSpent > plan) {
-        deficits += b.monthSpent - plan;
-      } else {
-        pending += plan - b.monthSpent;
-      }
+      deficits += math.max(0, b.monthSpent - plan);
+      pending += b.pendingFrom(date);
     }
     return BudgetMonthSummary(
       totalLimit: limit,
@@ -170,19 +158,44 @@ final budgetMonthSummaryProvider = Provider<BudgetMonthSummary>((ref) {
 /// Ringkasan kuota bulan berjalan, terlepas dari tanggal yang sedang dibuka
 /// di Beranda/Kuota. Dimuat ulang setiap daftar kuota berubah.
 final currentMonthBudgetSummaryProvider = FutureProvider<BudgetMonthSummary>((ref) async {
-  ref.watch(budgetsProvider);
-  final now = DateTime.now();
+  ref.watch(transactionsVersionProvider);
+  final today = ref.watch(todayProvider);
   final budgets = await ref
       .read(budgetRepositoryProvider)
-      .getAll(forLocalDate: DateFormatter.toLocalDate(now));
-  return BudgetMonthSummary.from(budgets, now);
+      .getAll(forLocalDate: DateFormatter.toLocalDate(today));
+  return BudgetMonthSummary.from(budgets, today);
 });
 
-/// Perkiraan uang tersisa di akhir bulan berjalan:
-/// total saldo saat ini dikurangi rencana kuota bulan ini yang belum terpakai.
-/// Null selama ringkasan kuota masih dimuat.
+/// Uang masuk dikurangi uang keluar yang sudah dicatat untuk besok s/d akhir bulan ini.
+/// Belum masuk saldo hari ini, tapi sudah pasti ikut mengubah saldo akhir bulan.
+final _upcomingNetProvider = FutureProvider<int>((ref) async {
+  ref.watch(transactionsVersionProvider);
+  final today = ref.watch(todayProvider);
+  final wallets = await ref.watch(walletsProvider.future);
+  final active = {for (final w in wallets.where((w) => !w.isArchived)) w.id};
+  final upcoming = await ref.read(transactionRepositoryProvider).getAll(
+        startDate: DateFormatter.toLocalDate(DateTime(today.year, today.month, today.day + 1)),
+        endDate: DateFormatter.toLocalDate(DateTime(today.year, today.month + 1, 0)),
+      );
+
+  return upcoming.fold<int>(0, (net, t) {
+    int into(String? walletId) => active.contains(walletId) ? t.amount : 0;
+    return net +
+        switch (t.type) {
+          TransactionType.income => into(t.walletId),
+          TransactionType.expense => -into(t.walletId),
+          TransactionType.transfer => into(t.destinationWalletId) - into(t.sourceWalletId),
+        };
+  });
+});
+
+/// Perkiraan uang tersisa di akhir bulan berjalan: total saldo hari ini, ditambah transaksi yang
+/// sudah dicatat untuk sisa bulan ini, dikurangi kuota yang masih akan terpakai.
+/// Null selama datanya belum lengkap dimuat.
 final budgetMonthEndEstimateProvider = Provider<int?>((ref) {
-  final summary = ref.watch(currentMonthBudgetSummaryProvider).valueOrNull;
-  if (summary == null) return null;
-  return ref.watch(totalActiveBalanceProvider) - summary.pendingPlan;
+  final pending = ref.watch(currentMonthBudgetSummaryProvider).valueOrNull?.pendingPlan;
+  final upcoming = ref.watch(_upcomingNetProvider).valueOrNull;
+  final balance = ref.watch(walletsProvider).hasValue ? ref.watch(totalActiveBalanceProvider) : null;
+  if (pending == null || upcoming == null || balance == null) return null;
+  return balance + upcoming - pending;
 });

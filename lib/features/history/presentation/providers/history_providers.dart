@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tally/core/utils/formatters.dart';
+import 'package:tally/features/categories/presentation/providers/category_providers.dart';
 import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
+import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
+import 'package:tally/shared/models/category_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
 
 class HistoryFilterState {
@@ -70,6 +73,23 @@ class HistoryFilterState {
 }
 
 final historyFilterProvider = StateProvider<HistoryFilterState>((ref) {
+  // Dompet atau kategori bisa hilang saat filter terpasang, termasuk lewat sinkron. Tanpa ini
+  // Riwayat tampak kosong karena menyaring sesuatu yang sudah tidak ada.
+  ref.listen(walletsProvider, (_, wallets) {
+    final filter = ref.controller.state;
+    if (filter.walletId == null || wallets.isLoading || !wallets.hasValue) return;
+    if (wallets.requireValue.every((w) => w.id != filter.walletId)) {
+      ref.controller.state = filter.copyWith(clearWallet: true);
+    }
+  });
+  ref.listen(categoriesProvider, (_, categories) {
+    final filter = ref.controller.state;
+    final id = filter.categoryId;
+    if (id == null || id == kUncategorizedCategoryId || categories.isLoading || !categories.hasValue) return;
+    if (categories.requireValue.every((c) => c.id != id)) {
+      ref.controller.state = filter.copyWith(clearCategory: true);
+    }
+  });
   return const HistoryFilterState();
 });
 
@@ -95,14 +115,14 @@ class HistoryNotifier extends AsyncNotifier<List<TransactionModel>> {
       endDate: endDateStr,
       searchQuery: filter.searchQuery,
       categoryId: filter.categoryId,
-      limit: 300,
     );
   }
 
   Future<void> refresh() async {
-    final filter = ref.read(historyFilterProvider);
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _fetchTransactions(filter));
+    ref.invalidateSelf();
+    try {
+      await future;
+    } catch (_) {}
   }
 }
 

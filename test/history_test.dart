@@ -26,7 +26,7 @@ class FakeHistoryTransactionRepository implements TransactionRepository {
     String? endDate,
     String? searchQuery,
     String? categoryId,
-    int limit = 100,
+    int limit = -1,
     int offset = 0,
   }) async {
     var result = List<TransactionModel>.from(_transactions);
@@ -99,9 +99,6 @@ class FakeHistoryTransactionRepository implements TransactionRepository {
   @override
   Future<({int income, int expense})> getDailySummary(String localDate) async =>
       (income: 0, expense: 0);
-
-  @override
-  Future<int> getBudgetSpentForDate(String budgetId, String localDate) async => 0;
 }
 
 // Fake Wallet Repository
@@ -149,9 +146,6 @@ class FakeHistoryWalletRepository implements WalletRepository {
 
   @override
   Future<int> getWalletBalance(String walletId, {String? upToLocalDate}) async => 500000;
-
-  @override
-  Future<int> getTotalBalance() async => 500000;
 }
 
 void main() {

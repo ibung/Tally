@@ -29,7 +29,7 @@ class FakeTransactionRepository implements TransactionRepository {
     String? endDate,
     String? searchQuery,
     String? categoryId,
-    int limit = 100,
+    int limit = -1,
     int offset = 0,
   }) async {
     var result = List<TransactionModel>.from(_transactions);
@@ -91,16 +91,6 @@ class FakeTransactionRepository implements TransactionRepository {
         .where((t) => t.type == TransactionType.expense)
         .fold<int>(0, (sum, t) => sum + t.amount);
     return (income: income, expense: expense);
-  }
-
-  @override
-  Future<int> getBudgetSpentForDate(String budgetId, String localDate) async {
-    return _transactions
-        .where((t) =>
-            t.budgetId == budgetId &&
-            t.localDate == localDate &&
-            t.type == TransactionType.expense)
-        .fold<int>(0, (sum, t) => sum + t.amount);
   }
 }
 
@@ -216,9 +206,6 @@ class FakeWalletRepository implements WalletRepository {
 
   @override
   Future<int> getWalletBalance(String walletId, {String? upToLocalDate}) async => 500000;
-
-  @override
-  Future<int> getTotalBalance() async => 500000;
 }
 
 void main() {
