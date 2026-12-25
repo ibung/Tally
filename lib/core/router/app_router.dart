@@ -1,3 +1,4 @@
+import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:tally/features/budgets/presentation/budgets_screen.dart';
@@ -8,6 +9,11 @@ import 'package:tally/features/reports/presentation/reports_screen.dart';
 import 'package:tally/features/splash/presentation/splash_screen.dart';
 import 'package:tally/features/wallets/presentation/wallets_screen.dart';
 import 'package:tally/shared/widgets/main_scaffold.dart';
+
+/// Navigator tab Beranda, untuk membuka sheet di sana dari luar pohon widget-nya
+final homeNavigatorKeyProvider = Provider<GlobalKey<NavigatorState>>((ref) {
+  return GlobalKey<NavigatorState>(debugLabel: 'home');
+});
 
 final appRouterProvider = Provider<GoRouter>((ref) {
   return GoRouter(
@@ -30,6 +36,7 @@ final appRouterProvider = Provider<GoRouter>((ref) {
         },
         branches: [
           StatefulShellBranch(
+            navigatorKey: ref.watch(homeNavigatorKeyProvider),
             routes: [
               GoRoute(
                 path: '/dashboard',

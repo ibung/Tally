@@ -4,6 +4,7 @@ import 'package:tally/core/router/app_router.dart';
 import 'package:tally/core/theme/app_theme.dart';
 import 'package:tally/core/theme/theme_provider.dart';
 import 'package:tally/core/services/drive_sync_service.dart';
+import 'package:tally/features/reminders/presentation/widgets/reminder_host.dart';
 
 class TallyApp extends ConsumerStatefulWidget {
   const TallyApp({super.key});
@@ -46,6 +47,7 @@ class _TallyAppState extends ConsumerState<TallyApp> {
       darkTheme: AppTheme.darkTheme,
       themeMode: themeMode,
       routerConfig: router,
+      builder: (context, child) => ReminderHost(child: child!),
     );
   }
 }

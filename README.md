@@ -86,6 +86,10 @@ Tally adds them up into your **monthly plan**, tracks what you have spent agains
 - PDF report for this month, last month, the last 3 months, this year or a custom range.
 - Preview, share or print directly from the app.
 
+**Reminder**
+- Optional daily notification to record your spending, at one to three times you choose (off by default).
+- Skips the day if you have already recorded something. Tapping it opens the record form.
+
 **Backup & sync**
 - Optional sign-in with Google to back up and sync your data to your own Google Drive (app-private folder).
 - Works fully offline. Without signing in, data stays on your phone.
@@ -118,6 +122,7 @@ Requirements: Android 7.0 (API 24) or newer.
 | Navigation | [go_router](https://pub.dev/packages/go_router) (`StatefulShellRoute` bottom tabs) |
 | Local database | [sqflite](https://pub.dev/packages/sqflite) (SQLite, indexed queries) |
 | Preferences | [shared_preferences](https://pub.dev/packages/shared_preferences) |
+| Reminders | [flutter_local_notifications](https://pub.dev/packages/flutter_local_notifications) (inexact alarms, no exact-alarm permission) |
 | Google sign-in & Drive | [google_sign_in](https://pub.dev/packages/google_sign_in), [googleapis](https://pub.dev/packages/googleapis) (Drive `appDataFolder`) |
 | PDF reports | [pdf](https://pub.dev/packages/pdf), [printing](https://pub.dev/packages/printing) |
 | Formatting | [intl](https://pub.dev/packages/intl) (`id_ID` dates and Rupiah) |
