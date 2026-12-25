@@ -65,6 +65,15 @@ flutter {
     source = "../.."
 }
 
+// Flutter menambah 1000 sampai 4000 ke versionCode APK per ABI, sehingga APK universal dianggap
+// lebih lama dan ditolak Android. Semua APK satu rilis memakai nomor yang sama.
+android.applicationVariants.all {
+    val code = versionCode
+    outputs.all {
+        (this as com.android.build.gradle.api.ApkVariantOutput).versionCodeOverride = code
+    }
+}
+
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
 }
