@@ -175,6 +175,8 @@ flutter build apk --release --split-per-abi  # smaller per-architecture APKs
 
 Release builds are copied to `release/` by the Android build script.
 
+Debug builds install as a separate app, **Tally Dev** (`com.example.tally.dev`), so they never overwrite an installed release or its data. To do the same with a release build, set a suffix: `flutter build apk --release -P tallyIdSuffix=.rel` (not copied to `release/`). Google sign-in only works for package names registered in your OAuth client, so it fails in suffixed builds unless you register them too.
+
 > Google Drive sync in your own build needs your own OAuth client: create an Android OAuth client in Google Cloud Console with your package name and signing key's SHA-1, and enable the Google Drive API. The rest of the app works without it.
 
 ---
