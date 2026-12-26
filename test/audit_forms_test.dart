@@ -1076,7 +1076,8 @@ void main() {
       await t.tap(find.text('Bulanan'));
       await settle(t, 3);
       final first = DateTime(now.year, now.month, 1);
-      expect(find.text(DateFormatter.formatDate(first)), findsOneWidget, reason: 'form menampilkan tanggal 1');
+      expect(find.textContaining('Dihitung dari tanggal 1 sampai akhir bulan'), findsOneWidget,
+          reason: 'form menyebut tanggal 1');
       await tapButton(t, 'Simpan Perubahan');
       final row = await db(t, (d) => d.query('daily_budgets'));
       expect(row.single['period'], 'monthly');
