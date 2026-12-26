@@ -693,7 +693,8 @@ void main() {
         await t.tap(find.byType(FloatingActionButton));
         await _settle(t);
         expect(find.text('Tanggal & Waktu Transaksi'), findsOneWidget);
-        expect(find.text('${DateFormatter.formatDate(_today)}, 00:00'), findsNothing);
+        expect(find.text(DateFormatter.formatDate(_today)), findsOneWidget);
+        expect(find.text('00:00'), findsNothing);
       },
     );
   });
