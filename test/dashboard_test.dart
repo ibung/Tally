@@ -29,7 +29,7 @@ class FakeTransactionRepository implements TransactionRepository {
     String? endDate,
     String? searchQuery,
     String? categoryId,
-    int limit = 100,
+    int limit = -1,
     int offset = 0,
   }) async {
     var result = List<TransactionModel>.from(_transactions);
@@ -92,16 +92,6 @@ class FakeTransactionRepository implements TransactionRepository {
         .fold<int>(0, (sum, t) => sum + t.amount);
     return (income: income, expense: expense);
   }
-
-  @override
-  Future<int> getBudgetSpentForDate(String budgetId, String localDate) async {
-    return _transactions
-        .where((t) =>
-            t.budgetId == budgetId &&
-            t.localDate == localDate &&
-            t.type == TransactionType.expense)
-        .fold<int>(0, (sum, t) => sum + t.amount);
-  }
 }
 
 // Fake Budget Repository
@@ -163,12 +153,17 @@ class FakeBudgetRepository implements BudgetRepository {
 
 // Fake Wallet Repository
 class FakeWalletRepository implements WalletRepository {
+  @override
+  Future<int> countOwnTransactions(String id) async => 0;
+
   final List<WalletModel> _wallets = [];
+  bool broken = false;
 
   void addWallet(WalletModel wallet) => _wallets.add(wallet);
 
   @override
   Future<List<WalletModel>> getAll({bool includeArchived = false}) async {
+    if (broken) throw StateError('database rusak');
     if (includeArchived) return List.from(_wallets);
     return _wallets.where((w) => !w.isArchived).toList();
   }
@@ -216,9 +211,6 @@ class FakeWalletRepository implements WalletRepository {
 
   @override
   Future<int> getWalletBalance(String walletId, {String? upToLocalDate}) async => 500000;
-
-  @override
-  Future<int> getTotalBalance() async => 500000;
 }
 
 void main() {
@@ -394,8 +386,8 @@ void main() {
       expect(find.text('Pemasukan'), findsOneWidget);
       expect(find.text('Pengeluaran'), findsOneWidget);
 
-      // Check Kuota
-      expect(find.text('Kuota Bulan Ini'), findsOneWidget);
+      // Check Kuota: judulnya menyebut bulan dari tanggal yang dibuka
+      expect(find.text('Kuota Oktober 2026'), findsOneWidget);
 
       // Check Transaction List
       expect(find.text('Transaksi'), findsOneWidget);
@@ -440,6 +432,67 @@ void main() {
       expect(newDate.year, 2026);
       expect(newDate.month, 10);
       expect(newDate.day, 9);
+    });
+
+    Future<ProviderContainer> open(WidgetTester tester, DateTime date) async {
+      final container = ProviderContainer(
+        overrides: [
+          transactionRepositoryProvider.overrideWithValue(fakeTxRepo),
+          budgetRepositoryProvider.overrideWithValue(fakeBudgetRepo),
+          walletRepositoryProvider.overrideWithValue(fakeWalletRepo),
+          selectedTransactionDateProvider.overrideWith((ref) => date),
+          selectedDateForBudgetsProvider.overrideWith((ref) => date),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: DashboardScreen()),
+      ));
+      await tester.pumpAndSettle();
+      return container;
+    }
+
+    testWidgets('Saldo yang gagal dimuat tidak tampil sebagai Rp 0 dan bisa dicoba lagi', (tester) async {
+      final now = DateTime.now();
+      fakeWalletRepo
+        ..broken = true
+        ..addWallet(WalletModel(
+          id: 'w',
+          name: 'Tunai',
+          type: 'cash',
+          openingBalance: 75000,
+          currentBalance: 75000,
+          isArchived: false,
+          createdAt: now,
+          updatedAt: now,
+        ));
+      await open(tester, DateTime(now.year, now.month, now.day));
+      expect(find.text('Saldo gagal dimuat'), findsOneWidget);
+      expect(find.textContaining('Estimasi sisa'), findsNothing);
+
+      fakeWalletRepo.broken = false;
+      await tester.tap(find.text('Coba lagi'));
+      await tester.pumpAndSettle();
+      expect(find.text('Saldo gagal dimuat'), findsNothing);
+      expect(find.text('Rp 75.000'), findsNWidgets(2), reason: 'total saldo dan estimasi');
+    });
+
+    testWidgets('Panah hari berhenti di 1 Januari 2020 dan 31 Desember 2035', (tester) async {
+      IconButton arrow(IconData icon) =>
+          tester.widget<IconButton>(find.widgetWithIcon(IconButton, icon));
+
+      final container = await open(tester, DateTime(2035, 12, 30));
+      await tester.tap(find.byTooltip('Hari Berikutnya'));
+      await tester.pumpAndSettle();
+      expect(container.read(selectedTransactionDateProvider), DateTime(2035, 12, 31));
+      expect(container.read(selectedDateForBudgetsProvider), DateTime(2035, 12, 31));
+      expect(arrow(Icons.chevron_right_rounded).onPressed, isNull);
+
+      container.read(selectedTransactionDateProvider.notifier).state = DateTime(2020);
+      await tester.pumpAndSettle();
+      expect(arrow(Icons.chevron_left_rounded).onPressed, isNull);
+      expect(arrow(Icons.chevron_right_rounded).onPressed, isNotNull);
     });
   });
 }

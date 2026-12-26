@@ -1,484 +1,233 @@
-import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tally/core/theme/app_theme.dart';
-import 'package:tally/core/utils/formatters.dart';
+import 'package:tally/core/utils/percent.dart';
 import 'package:tally/features/categories/presentation/helpers/category_icon_helper.dart';
-import 'package:tally/features/categories/presentation/helpers/chart_palette.dart';
-import 'package:tally/features/categories/presentation/widgets/category_transactions_dropdown.dart';
+import 'package:tally/features/categories/presentation/helpers/donut_geometry.dart';
+import 'package:tally/features/categories/presentation/widgets/category_breakdown_list.dart';
 import 'package:tally/shared/models/category_model.dart';
+import 'package:tally/shared/providers/visual_providers.dart';
+import 'package:tally/shared/widgets/ui.dart';
 
-class CategoryPieChart extends StatefulWidget {
+const _donutSize = 240.0;
+const _outerRadius = 112.0;
+const _innerRadius = 82.0;
+
+/// Donat dengan total di tengahnya, lalu rincian tiap kategori. Mengetuk irisan sama dengan
+/// mengetuk baris kategorinya.
+class CategoryPieChart extends ConsumerStatefulWidget {
   final List<CategoryChartItem> items;
-  final double animationProgress;
-  final CategoryType type;
 
-  const CategoryPieChart({
-    super.key,
-    required this.items,
-    required this.animationProgress,
-    required this.type,
-  });
+  const CategoryPieChart({super.key, required this.items});
 
   @override
-  State<CategoryPieChart> createState() => _CategoryPieChartState();
+  ConsumerState<CategoryPieChart> createState() => _CategoryPieChartState();
 }
 
-class _CategoryPieChartState extends State<CategoryPieChart> {
-  int? _selectedIndex;
+class _CategoryPieChartState extends ConsumerState<CategoryPieChart> {
+  // Id, bukan nomor urut: urutan berubah saat data dimuat ulang.
+  String? _selectedId;
 
-  @override
-  void didUpdateWidget(CategoryPieChart oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.type != widget.type || oldWidget.items != widget.items) {
-      _selectedIndex = null;
-    }
-  }
+  void _toggle(String? id) => setState(() => _selectedId = id == _selectedId ? null : id);
 
-  void _onChartTap(Offset localPosition, Size size) {
-    if (widget.items.isEmpty) return;
-
-    final center = Offset(size.width / 2, size.height / 2);
-    final dx = localPosition.dx - center.dx;
-    final dy = localPosition.dy - center.dy;
-    final distance = math.sqrt(dx * dx + dy * dy);
-
-    final outerRadius = (math.min(size.width, size.height) / 2) - 10;
-    const strokeWidth = 26.0;
-    final innerRadius = outerRadius - strokeWidth - 15;
-
-    // Check if touch is within donut ring
-    if (distance < innerRadius || distance > outerRadius + 15) {
-      if (_selectedIndex != null) {
-        setState(() => _selectedIndex = null);
-      }
-      return;
-    }
-
-    // Angle starting from 12 o'clock (-pi / 2)
-    var touchAngle = math.atan2(dy, dx);
-    touchAngle += math.pi / 2;
-    if (touchAngle < 0) {
-      touchAngle += 2 * math.pi;
-    }
-
-    // Match angle with slice
-    var accumulated = 0.0;
-    int? foundIndex;
-    for (var i = 0; i < widget.items.length; i++) {
-      final sweep = widget.items[i].percentage * 2 * math.pi;
-      if (touchAngle >= accumulated && touchAngle <= accumulated + sweep) {
-        foundIndex = i;
-        break;
-      }
-      accumulated += sweep;
-    }
-
-    setState(() {
-      if (_selectedIndex == foundIndex) {
-        _selectedIndex = null;
-      } else {
-        _selectedIndex = foundIndex;
-      }
-    });
+  void _onDonutTap(Offset position, List<DonutSlice> slices) {
+    final index = donutSliceAt(
+      slices,
+      position - const Offset(_donutSize / 2, _donutSize / 2),
+      // Area sentuh lebih lebar dari cincinnya.
+      innerRadius: _innerRadius - 14,
+      outerRadius: _donutSize / 2 + 8,
+    );
+    _toggle(index == null ? null : widget.items[index].categoryId);
   }
 
   @override
   Widget build(BuildContext context) {
-    final isDark = AppTheme.isDark(context);
-    final totalAmount = widget.items.fold<int>(0, (s, it) => s + it.totalAmount);
-
-    CategoryChartItem? selectedItem;
-    if (_selectedIndex != null && _selectedIndex! < widget.items.length) {
-      selectedItem = widget.items[_selectedIndex!];
-    }
+    final items = widget.items;
+    final swatches = ref.watch(categorySwatchesProvider);
+    final amounts = [for (final item in items) item.totalAmount];
+    final percents = percentLabels(amounts);
+    final slices = donutSlices(amounts);
+    final selected = items.indexWhere((item) => item.categoryId == _selectedId);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Donut Chart Canvas Container
-        Container(
+        AppCard(
           padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
-          decoration: BoxDecoration(
-            color: AppTheme.cardBg(context),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: isDark ? AppTheme.darkBorderStrong : AppTheme.border(context),
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: isDark ? const Color(0x20000000) : const Color(0x06000000),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              ),
-            ],
-          ),
           child: Center(
-            child: SizedBox(
-              width: 240,
-              height: 240,
-              child: LayoutBuilder(
-                builder: (context, constraints) {
-                  final chartSize = Size(constraints.maxWidth, constraints.maxHeight);
-                  return GestureDetector(
-                    onTapUp: (details) => _onChartTap(details.localPosition, chartSize),
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        // Custom Paint Donut
-                        CustomPaint(
-                          size: chartSize,
-                          painter: _PieChartPainter(
-                            items: widget.items,
-                            animationProgress: widget.animationProgress,
-                            selectedIndex: _selectedIndex,
-                            isDark: isDark,
-                          ),
-                        ),
-
-                        // Center Info Text
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 32),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (selectedItem != null) ...[
-                                Container(
-                                  width: 32,
-                                  height: 32,
-                                  decoration: BoxDecoration(
-                                    color: ChartPalette.getColor(_selectedIndex!, isDark)
-                                        .withValues(alpha: 0.15),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: Icon(
-                                    CategoryIconHelper.getIcon(selectedItem.categoryIcon),
-                                    size: 16,
-                                    color: ChartPalette.getColor(_selectedIndex!, isDark),
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  selectedItem.categoryName,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
-                                    color: AppTheme.textPrimary(context),
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  CurrencyFormatter.format(selectedItem.totalAmount),
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppTheme.textPrimary(context),
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 2),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                                  decoration: BoxDecoration(
-                                    color: ChartPalette.getColor(_selectedIndex!, isDark),
-                                    borderRadius: BorderRadius.circular(6),
-                                  ),
-                                  child: Text(
-                                    '${(selectedItem.percentage * 100).toStringAsFixed(1)}%',
-                                    style: const TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.bold,
-                                      color: Colors.white,
-                                    ),
-                                  ),
-                                ),
-                              ] else ...[
-                                Text(
-                                  widget.type == CategoryType.expense
-                                      ? 'Total Pengeluaran'
-                                      : 'Total Pemasukan',
-                                  style: TextStyle(
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w500,
-                                    color: AppTheme.textSecondary(context),
-                                  ),
-                                  textAlign: TextAlign.center,
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  CurrencyFormatter.format(totalAmount),
-                                  style: TextStyle(
-                                    fontSize: 17,
-                                    fontWeight: FontWeight.w800,
-                                    color: AppTheme.textPrimary(context),
-                                    letterSpacing: -0.5,
-                                  ),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  textAlign: TextAlign.center,
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '${widget.items.length} Kategori',
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w500,
-                                    color: AppTheme.textSecondary(context),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(height: 20),
-
-        // Breakdown Header
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(
-              'Rincian Berdasarkan Kategori',
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.textPrimary(context),
-              ),
-            ),
-            Text(
-              '${widget.items.length} Kategori',
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w500,
-                color: AppTheme.textSecondary(context),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 10),
-
-        // Category Breakdown List
-        ListView.separated(
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          itemCount: widget.items.length,
-          separatorBuilder: (_, __) => const SizedBox(height: 8),
-          itemBuilder: (context, index) {
-            final item = widget.items[index];
-            final color = ChartPalette.getColor(index, isDark);
-            final isSelected = _selectedIndex == index;
-
-            return InkWell(
-              onTap: () {
-                setState(() {
-                  _selectedIndex = isSelected ? null : index;
-                });
-              },
-              borderRadius: BorderRadius.circular(14),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 200),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                decoration: BoxDecoration(
-                  color: isSelected
-                      ? color.withValues(alpha: isDark ? 0.15 : 0.08)
-                      : AppTheme.cardBg(context),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: isSelected ? color : AppTheme.border(context),
-                    width: isSelected ? 1.5 : 1.0,
-                  ),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (details) => _onDonutTap(details.localPosition, slices),
+              child: SizedBox.square(
+                dimension: _donutSize,
+                child: Stack(
+                  alignment: Alignment.center,
                   children: [
-                    Row(
-                      children: [
-                        // Color bar indicator
-                        Container(
-                          width: 4,
-                          height: 28,
-                          decoration: BoxDecoration(
-                            color: color,
-                            borderRadius: BorderRadius.circular(2),
-                          ),
-                        ),
-                        const SizedBox(width: 10),
-
-                        // Icon Container
-                        Container(
-                          width: 36,
-                          height: 36,
-                          decoration: BoxDecoration(
-                            color: color.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(
-                            CategoryIconHelper.getIcon(item.categoryIcon),
-                            size: 18,
-                            color: color,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-
-                        // Name & Transaction Count
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                item.categoryName,
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.bold,
-                                  color: AppTheme.textPrimary(context),
-                                ),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${item.transactionCount} transaksi',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  color: AppTheme.textSecondary(context),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-
-                        // Amount & Percentage Pill
-                        Column(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            Text(
-                              CurrencyFormatter.format(item.totalAmount),
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: AppTheme.textPrimary(context),
-                              ),
+                    Semantics(
+                      image: true,
+                      label: 'Grafik donat: ${[
+                        for (final (i, item) in items.indexed) '${item.categoryName} ${percents[i]}',
+                      ].join(', ')}',
+                      child: TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: 1),
+                        duration: const Duration(milliseconds: 600),
+                        curve: Curves.easeOutCubic,
+                        builder: (context, progress, _) => TweenAnimationBuilder<double>(
+                          tween: Tween(end: selected < 0 ? 0 : 1),
+                          duration: const Duration(milliseconds: 220),
+                          builder: (context, focus, _) => CustomPaint(
+                            size: const Size.square(_donutSize),
+                            painter: _DonutPainter(
+                              slices: slices,
+                              colors: [
+                                for (final item in items) swatches.colorOf(context, item.categoryId),
+                              ],
+                              selected: selected,
+                              focus: focus,
+                              progress: progress,
                             ),
-                            const SizedBox(height: 3),
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                              decoration: BoxDecoration(
-                                color: color.withValues(alpha: 0.15),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                '${(item.percentage * 100).toStringAsFixed(1)}%',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w700,
-                                  color: color,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(width: 6),
-                        AnimatedRotation(
-                          turns: isSelected ? 0.5 : 0,
-                          duration: const Duration(milliseconds: 200),
-                          child: Icon(
-                            Icons.expand_more_rounded,
-                            size: 18,
-                            color: AppTheme.textSecondary(context),
                           ),
                         ),
-                      ],
+                      ),
                     ),
-                    // Dropdown rincian transaksi kategori terpilih
-                    AnimatedSize(
-                      duration: const Duration(milliseconds: 200),
-                      alignment: Alignment.topCenter,
-                      child: isSelected
-                          ? CategoryTransactionsDropdown(item: item)
-                          : const SizedBox(width: double.infinity),
+                    SizedBox(
+                      width: 136,
+                      // Ruang di dalam cincin tetap, jadi teksnya hanya boleh membesar sedikit.
+                      child: MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.15,
+                        child: selected < 0
+                            ? _DonutTotal(items: items)
+                            : _DonutSelection(
+                                item: items[selected],
+                                percent: percents[selected],
+                                color: swatches.colorOf(context, items[selected].categoryId),
+                              ),
+                      ),
                     ),
                   ],
                 ),
               ),
-            );
-          },
+            ),
+          ),
+        ),
+        const SizedBox(height: 24),
+        CategoryBreakdownList(
+          title: 'Rincian kategori',
+          items: items,
+          selectedId: _selectedId,
+          onTap: _toggle,
         ),
       ],
     );
   }
 }
 
-class _PieChartPainter extends CustomPainter {
+class _DonutTotal extends StatelessWidget {
   final List<CategoryChartItem> items;
-  final double animationProgress;
-  final int? selectedIndex;
-  final bool isDark;
 
-  _PieChartPainter({
-    required this.items,
-    required this.animationProgress,
-    required this.selectedIndex,
-    required this.isDark,
+  const _DonutTotal({required this.items});
+
+  @override
+  Widget build(BuildContext context) {
+    final soft = TextStyle(
+      fontSize: 12.5,
+      fontWeight: FontWeight.w600,
+      color: AppTheme.textSecondary(context),
+    );
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(categoryTotalLabel(items.first.type), textAlign: TextAlign.center, style: soft),
+        const SizedBox(height: 2),
+        BigAmount(
+          items.fold(0, (sum, item) => sum + item.totalAmount),
+          size: 22,
+          color: AppTheme.textPrimary(context),
+        ),
+        const SizedBox(height: 2),
+        Text('${items.length} kategori', style: soft.copyWith(fontSize: 12)),
+      ],
+    );
+  }
+}
+
+class _DonutSelection extends StatelessWidget {
+  final CategoryChartItem item;
+  final String percent;
+  final Color color;
+
+  const _DonutSelection({required this.item, required this.percent, required this.color});
+
+  @override
+  Widget build(BuildContext context) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconTile(icon: CategoryIconHelper.getIcon(item.categoryIcon), color: color, size: 36),
+          const SizedBox(height: 6),
+          Text(
+            item.categoryName,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.textPrimary(context),
+            ),
+          ),
+          BigAmount(item.totalAmount, size: 19, color: AppTheme.textPrimary(context)),
+          Text(
+            percent,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: AppTheme.textSecondary(context),
+            ),
+          ),
+        ],
+      );
+}
+
+class _DonutPainter extends CustomPainter {
+  final List<DonutSlice> slices;
+  final List<Color> colors;
+
+  /// Irisan terpilih, atau -1. [focus] 0 sampai 1 meredupkan irisan lainnya.
+  final int selected;
+  final double focus;
+
+  /// Bagian lingkaran yang sudah terbuka saat grafik pertama kali muncul.
+  final double progress;
+
+  const _DonutPainter({
+    required this.slices,
+    required this.colors,
+    required this.selected,
+    required this.focus,
+    required this.progress,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (items.isEmpty) return;
-
-    final center = Offset(size.width / 2, size.height / 2);
-    final baseRadius = (math.min(size.width, size.height) / 2) - 12;
-    const baseStrokeWidth = 26.0;
-
-    var startAngle = -math.pi / 2;
-    // Celah antar segmen. Ujung segmen datar (butt): ujung bulat menjorok
-    // setengah tebal stroke ke segmen sebelahnya sehingga tampak bertumpuk.
-    final gap = items.length > 1 ? 0.035 : 0.0;
-
-    for (var i = 0; i < items.length; i++) {
-      final item = items[i];
-      final fullSweep = item.percentage * 2 * math.pi;
-      final sweepAngle = (fullSweep - gap) * animationProgress;
-
-      if (sweepAngle > 0) {
-        final isSelected = selectedIndex == i;
-        final radius = isSelected ? baseRadius + 4 : baseRadius;
-        final strokeWidth = isSelected ? baseStrokeWidth + 4 : baseStrokeWidth;
-        final color = ChartPalette.getColor(i, isDark);
-
-        final paint = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth
-          ..strokeCap = StrokeCap.butt
-          ..color = color;
-
-        canvas.drawArc(
-          Rect.fromCircle(center: center, radius: radius),
-          startAngle + (gap / 2),
-          sweepAngle,
-          false,
-          paint,
-        );
-      }
-
-      startAngle += fullSweep * animationProgress;
+    for (final (i, slice) in slices.indexed) {
+      final path = donutSlicePath(
+        (start: slice.start * progress, sweep: slice.sweep * progress),
+        center: size.center(Offset.zero),
+        innerRadius: _innerRadius,
+        outerRadius: _outerRadius + (i == selected ? 6 * focus : 0),
+        gap: slices.length > 1 ? 4 : 0,
+        cornerRadius: 7,
+      );
+      if (path == null) continue;
+      final dimmed = selected >= 0 && i != selected;
+      canvas.drawPath(
+        path,
+        Paint()..color = dimmed ? colors[i].withValues(alpha: 1 - 0.7 * focus) : colors[i],
+      );
     }
   }
 
+  // Dibuat ulang hanya saat data, pilihan, atau animasinya berubah.
   @override
-  bool shouldRepaint(covariant _PieChartPainter oldDelegate) {
-    return oldDelegate.animationProgress != animationProgress ||
-        oldDelegate.selectedIndex != selectedIndex ||
-        oldDelegate.items != items ||
-        oldDelegate.isDark != isDark;
-  }
+  bool shouldRepaint(_DonutPainter old) => true;
 }

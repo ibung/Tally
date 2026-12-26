@@ -23,9 +23,9 @@ Track spending across wallets, plan fixed costs with **Kuota**, and see how much
 |:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/01_beranda.png" width="200" /> | <img src="docs/screenshots/02_riwayat.png" width="200" /> | <img src="docs/screenshots/03_dompet.png" width="200" /> | <img src="docs/screenshots/04_kuota.png" width="200" /> |
 
-| Categories | Category details | Record a transaction |
-|:---:|:---:|:---:|
-| <img src="docs/screenshots/05_kategori.png" width="200" /> | <img src="docs/screenshots/07_kategori_detail.png" width="200" /> | <img src="docs/screenshots/06_catat.png" width="200" /> |
+| Categories | Category details | Record a transaction | Report |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/05_kategori.png" width="200" /> | <img src="docs/screenshots/07_kategori_detail.png" width="200" /> | <img src="docs/screenshots/06_catat.png" width="200" /> | <img src="docs/screenshots/08_laporan.png" width="200" /> |
 
 > The app UI is in Bahasa Indonesia and amounts are in Rupiah (IDR).
 
@@ -48,7 +48,7 @@ Tally adds them up into your **monthly plan**, tracks what you have spent agains
 
 - **Planned vs. spent** for the month, with the remaining amount ("Tabungan/Sisa").
 - **Overspending cover**: if one kuota goes over, the excess is taken from the remaining amount of the others.
-- **End-of-month estimate**: your total balance minus the part of the plan you have not spent yet. That is roughly what you will have left on the last day of the month if you stick to your plan.
+- **End-of-month estimate**: your total balance, plus anything already recorded for later this month, minus the part of the plan you have not spent yet. That is roughly what you will have left on the last day of the month if you stick to your plan.
 
 > Example: you have Rp 3.000.000 on the 1st, rent is Rp 1.200.000 and food is Rp 25.000/day (Rp 775.000 in December). Tally shows an end-of-month estimate of **Rp 1.025.000**, and keeps it up to date as you spend.
 
@@ -68,6 +68,7 @@ Tally adds them up into your **monthly plan**, tracks what you have spent agains
 **History**
 - Full transaction history grouped by day.
 - Search by note, category or wallet; filter by type, wallet, category and date range.
+- Totals of money in and out for whatever you filtered.
 
 **Wallets**
 - Multiple wallets (cash, bank, e-wallet, other) with live balances.
@@ -80,18 +81,24 @@ Tally adds them up into your **monthly plan**, tracks what you have spent agains
 **Categories**
 - Spending or income breakdown as a donut or ranked bar chart.
 - Periods: this month, last month, last 30 days, all time.
+- Every category keeps its own color, on every screen and in the report.
 - Tap a category to see its latest transactions (date, note, amount); open the full list in History with one tap.
 
 **Reports**
-- PDF report for this month, last month, the last 3 months, this year or a custom range.
-- Preview, share or print directly from the app.
+- Summary, trend and category breakdown for this month, last month, the last 3 months, this year or a custom range, compared with the period before it.
+- The same report as a PDF: preview, share or print directly from the app.
+
+**Reminder**
+- Optional daily notification to record your spending, at one to three times you choose (off by default).
+- Skips the day if you have already recorded something. Tapping it opens the record form.
 
 **Backup & sync**
 - Optional sign-in with Google to back up and sync your data to your own Google Drive (app-private folder).
 - Works fully offline. Without signing in, data stays on your phone.
 
 **Other**
-- Light and dark theme.
+- Light and dark theme, with a color for each section.
+- Layouts adapt to small screens and large text sizes.
 
 ---
 
@@ -118,6 +125,7 @@ Requirements: Android 7.0 (API 24) or newer.
 | Navigation | [go_router](https://pub.dev/packages/go_router) (`StatefulShellRoute` bottom tabs) |
 | Local database | [sqflite](https://pub.dev/packages/sqflite) (SQLite, indexed queries) |
 | Preferences | [shared_preferences](https://pub.dev/packages/shared_preferences) |
+| Reminders | [flutter_local_notifications](https://pub.dev/packages/flutter_local_notifications) (exact alarms, with a fallback to inexact ones when the permission is off) |
 | Google sign-in & Drive | [google_sign_in](https://pub.dev/packages/google_sign_in), [googleapis](https://pub.dev/packages/googleapis) (Drive `appDataFolder`) |
 | PDF reports | [pdf](https://pub.dev/packages/pdf), [printing](https://pub.dev/packages/printing) |
 | Formatting | [intl](https://pub.dev/packages/intl) (`id_ID` dates and Rupiah) |
@@ -133,7 +141,7 @@ lib/
 │   ├── database/      # SQLite schema, migrations, Drive merge
 │   ├── router/        # go_router configuration
 │   ├── services/      # Google auth, Drive sync, PDF report generation
-│   ├── theme/         # Light & dark theme
+│   ├── theme/         # Light & dark theme, section and category colors
 │   └── utils/         # Currency and date formatters
 ├── features/          # One folder per screen, each with presentation/providers/widgets
 │   ├── dashboard/     # Home
@@ -142,6 +150,7 @@ lib/
 │   ├── budgets/       # Kuota
 │   ├── categories/
 │   ├── transactions/  # Transaction form & shared transaction providers
+│   ├── reminders/     # Daily reminder notification
 │   ├── reports/
 │   ├── sync/
 │   └── splash/
@@ -175,6 +184,8 @@ flutter build apk --release --split-per-abi  # smaller per-architecture APKs
 
 Release builds are copied to `release/` by the Android build script.
 
+Debug builds install as a separate app, **Tally Dev** (`com.example.tally.dev`), so they never overwrite an installed release or its data. To do the same with a release build, set a suffix: `flutter build apk --release -P tallyIdSuffix=.rel` (not copied to `release/`). Google sign-in only works for package names registered in your OAuth client, so it fails in suffixed builds unless you register them too.
+
 > Google Drive sync in your own build needs your own OAuth client: create an Android OAuth client in Google Cloud Console with your package name and signing key's SHA-1, and enable the Google Drive API. The rest of the app works without it.
 
 ---
@@ -189,8 +200,11 @@ flutter test
 The suite covers:
 
 - **Blackbox tests** (`test/blackbox/`): launch the full app on a fresh SQLite database and use it like a user: navigate all tabs, record a transaction and check it in History and the wallet balance, add a wallet, form validation, theme toggle, reports.
-- **Database tests**: kuota monthly spending and migration of old data against real SQLite (via `sqflite_common_ffi`).
-- **Unit and widget tests** for wallets, transactions, history, kuota, categories, reports, the home screen and multi-device sync merging.
+- **Money rules** (`ledger_test.dart`): balances, corrections, transfers, archived wallets, kuota and the end-of-month estimate, against real SQLite (via `sqflite_common_ffi`).
+- **Upgrade test**: a version 1 database opens with the same balances and kuota.
+- **Sync tests**: several devices against a fake Google Drive, including deletions, conflicts and lost connections.
+- **Layout tests**: screens and forms at 360×640 with enlarged text.
+- **Unit and widget tests** for wallets, transactions, history, kuota, categories, reports and the home screen.
 
 ---
 

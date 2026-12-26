@@ -19,7 +19,7 @@ void main() async {
 
   // Initialize Google Auth & periodic sync
   GoogleAuthService.instance.initialize().then((_) {
-    DriveSyncService.instance.initializePeriodicSync();
+    DriveSyncService.instance.startPeriodicSync();
   });
 
   // Load saved theme mode

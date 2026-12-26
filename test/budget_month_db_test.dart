@@ -46,7 +46,7 @@ void main() {
     await db.insert('daily_budgets', budgetRow('bebas-rusak', 'custom', 30000, '2026-11-01', null));
     await db.insert('daily_budgets', budgetRow('kos', 'monthly', 1200000, '2026-11-01', '2026-11-30'));
 
-    await DatabaseHelper.instance.reopenDatabase();
+    await DatabaseHelper.instance.closeDatabase();
     final budgets = await BudgetRepository().getAll(includeInactive: true);
     final byId = {for (final b in budgets) b.id: b};
 

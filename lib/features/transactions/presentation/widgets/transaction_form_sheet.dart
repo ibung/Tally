@@ -1,20 +1,45 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tally/core/theme/app_theme.dart';
+import 'package:tally/core/theme/visuals.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/budgets/presentation/providers/budget_providers.dart';
+import 'package:tally/features/categories/presentation/helpers/category_icon_helper.dart';
 import 'package:tally/features/categories/presentation/providers/category_providers.dart';
-import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
-import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
 import 'package:tally/features/categories/presentation/widgets/category_form_sheet.dart';
+import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
+import 'package:tally/features/transactions/presentation/widgets/transaction_form_fields.dart';
+import 'package:tally/features/transactions/presentation/widgets/transaction_form_rules.dart';
+import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
 import 'package:tally/shared/models/budget_model.dart';
 import 'package:tally/shared/models/category_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
+import 'package:tally/shared/models/wallet_model.dart';
+import 'package:tally/shared/providers/ledger.dart';
+import 'package:tally/shared/providers/today_provider.dart';
+import 'package:tally/shared/providers/visual_providers.dart';
+import 'package:tally/shared/widgets/ui.dart';
+
+/// Kuota beserta pemakaiannya pada tanggal lokal transaksi, bukan tanggal yang sedang dibuka
+/// di Beranda atau Kuota.
+final _budgetsOnDateProvider =
+    FutureProvider.autoDispose.family<List<DailyBudgetModel>, String>((ref, localDate) {
+  ref.watch(transactionsVersionProvider);
+  return ref.read(budgetRepositoryProvider).getAll(includeInactive: true, forLocalDate: localDate);
+});
 
 class TransactionFormSheet extends ConsumerStatefulWidget {
   final TransactionModel? initialTransaction;
+
+  /// Waktu awal transaksi baru.
   final DateTime? initialDate;
+
+  static int _openCount = 0;
+
+  /// Apakah form catat sedang tampil di mana pun dalam aplikasi
+  static bool get isOpen => _openCount > 0;
 
   const TransactionFormSheet({
     super.key,
@@ -22,18 +47,18 @@ class TransactionFormSheet extends ConsumerStatefulWidget {
     this.initialDate,
   });
 
+  /// [date] hanya menentukan harinya. Jamnya selalu jam saat form dibuka.
   static Future<void> show(
     BuildContext context, {
     TransactionModel? transaction,
     DateTime? date,
   }) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
+    final now = DateTime.now();
+    return showAppSheet<void>(
+      context,
       builder: (context) => TransactionFormSheet(
         initialTransaction: transaction,
-        initialDate: date,
+        initialDate: withTimeOf(date ?? now, now),
       ),
     );
   }
@@ -43,869 +68,456 @@ class TransactionFormSheet extends ConsumerStatefulWidget {
 }
 
 class _TransactionFormSheetState extends ConsumerState<TransactionFormSheet> {
-  final _formKey = GlobalKey<FormState>();
-
-  late TransactionType _selectedType;
   late final TextEditingController _amountController;
   late final TextEditingController _noteController;
-  late DateTime _selectedDateTime;
+  late TransactionType _type;
+  late DateTime _occurredAt;
 
-  String? _selectedWalletId;
-  String? _selectedSourceWalletId;
-  String? _selectedDestinationWalletId;
-  String? _selectedCategoryId;
-  String? _selectedBudgetId;
+  // Yang dipilih pengguna. Isinya bisa sudah dihapus (sinkron) selama form terbuka, jadi yang
+  // tampil dan disimpan selalu lewat getter di bawah.
+  String? _walletId; // untuk transfer: dompet asal
+  String? _destinationId;
+  String? _budgetId;
+  final _categoryIds = <TransactionType, String?>{};
 
   bool _isLoading = false;
+  String? _error;
+
+  TransactionModel? get _old => widget.initialTransaction;
+  bool get _isTransfer => _type == TransactionType.transfer;
+
+  /// Koreksi saldo dibuat dari form dompet: tanpa kategori dan kuota, catatannya tetap.
+  bool get _isCorrection => _old?.isCorrection ?? false;
+
+  // build() berlangganan ke ketiga daftar ini; di tempat lain cukup dibaca.
+  List<WalletModel> get _wallets => ref.read(walletsProvider).valueOrNull ?? const [];
+  List<CategoryModel> get _categories => ref.read(categoriesProvider).valueOrNull ?? const [];
+  List<DailyBudgetModel> get _budgets => ref.read(budgetsProvider).valueOrNull ?? const [];
+
+  WalletModel? _walletOf(String? id) => _wallets.where((w) => w.id == id).firstOrNull;
+
+  /// Dompet aktif pertama, hanya untuk transaksi baru. Saat mengedit, dompet yang kosong harus
+  /// dipilih sendiri supaya saldo dompet lain tidak berubah diam-diam.
+  WalletModel? _defaultWallet({String? except}) => _old != null
+      ? null
+      : _wallets.where((w) => !w.isArchived && w.id != except).firstOrNull;
+
+  WalletModel? get _wallet => _walletId == null ? _defaultWallet() : _walletOf(_walletId);
+
+  WalletModel? get _destination {
+    final sourceId = _wallet?.id;
+    if (_destinationId == null) return _defaultWallet(except: sourceId);
+    return _destinationId == sourceId ? null : _walletOf(_destinationId);
+  }
+
+  CategoryModel? get _category => _categories.where((c) => c.id == _categoryIds[_type]).firstOrNull;
+  DailyBudgetModel? get _budget => _budgets.where((b) => b.id == _budgetId).firstOrNull;
+
+  CategoryType get _categoryType =>
+      _type == TransactionType.income ? CategoryType.income : CategoryType.expense;
 
   @override
   void initState() {
     super.initState();
-    final tx = widget.initialTransaction;
-
-    _selectedType = tx?.type ?? TransactionType.expense;
-    _selectedDateTime = tx?.occurredAt ?? widget.initialDate ?? DateTime.now();
-
-    final initialAmount = tx?.amount ?? 0;
+    TransactionFormSheet._openCount++;
+    final tx = _old;
+    _type = tx?.type ?? TransactionType.expense;
+    _occurredAt = tx?.occurredAt ?? widget.initialDate ?? DateTime.now();
     _amountController = TextEditingController(
-      text: initialAmount > 0 ? CurrencyFormatter.format(initialAmount) : '',
+      text: tx == null ? '' : CurrencyFormatter.format(tx.amount),
     );
     _noteController = TextEditingController(text: tx?.note ?? '');
-
-    _selectedWalletId = tx?.walletId;
-    _selectedSourceWalletId = tx?.sourceWalletId;
-    _selectedDestinationWalletId = tx?.destinationWalletId;
-    _selectedCategoryId = tx?.categoryId;
-    _selectedBudgetId = tx?.budgetId;
+    _walletId = tx?.walletId ?? tx?.sourceWalletId;
+    _destinationId = tx?.destinationWalletId;
+    _budgetId = tx?.budgetId;
+    _categoryIds[_type] = tx?.categoryId;
   }
 
   @override
   void dispose() {
+    TransactionFormSheet._openCount--;
     _amountController.dispose();
     _noteController.dispose();
     super.dispose();
   }
 
-  void _onAmountChanged(String value) {
-    final parsed = CurrencyFormatter.parseInt(value);
-    final formatted = parsed > 0 ? CurrencyFormatter.format(parsed) : '';
-    if (formatted != value) {
-      _amountController.value = TextEditingValue(
-        text: formatted,
-        selection: TextSelection.collapsed(offset: formatted.length),
-      );
-    }
-    setState(() {}); // Re-render for over-budget warning check
+  void _change(VoidCallback change) => setState(() {
+        _error = null;
+        change();
+      });
+
+  void _pickWallet(String id) => _change(() {
+        // Memilih dompet tujuan sebagai asal berarti menukar arahnya.
+        if (id == _destinationId) _destinationId = _wallet?.id;
+        _walletId = id;
+      });
+
+  Future<void> _pickDate(BuildContext context) async {
+    final first = DateTime(2020), last = DateTime(2035, 12, 31);
+    final current = _occurredAt;
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: current.isBefore(first) ? first : (current.isAfter(last) ? last : current),
+      firstDate: first,
+      lastDate: last,
+    );
+    if (picked == null || !mounted) return;
+    _change(() => _occurredAt = withTimeOf(picked, _occurredAt));
   }
 
-  Future<void> _pickDateTime() async {
-    final pickedDate = await showDatePicker(
+  Future<void> _pickTime(BuildContext context) async {
+    final picked = await showTimePicker(
       context: context,
-      initialDate: _selectedDateTime,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2035),
-      builder: (pickerCtx, child) {
-        final isDark = AppTheme.isDark(pickerCtx);
-        return Theme(
-          data: Theme.of(pickerCtx).copyWith(
-            colorScheme: isDark
-                ? const ColorScheme.dark(
-                    primary: AppTheme.white,
-                    onPrimary: AppTheme.black,
-                    surface: AppTheme.darkCard,
-                    onSurface: AppTheme.white,
-                  )
-                : const ColorScheme.light(
-                    primary: AppTheme.black,
-                    onPrimary: AppTheme.white,
-                    surface: AppTheme.white,
-                    onSurface: AppTheme.black,
-                  ),
-          ),
-          child: child!,
-        );
-      },
+      initialTime: TimeOfDay.fromDateTime(_occurredAt),
     );
+    if (picked == null || !mounted) return;
+    _change(() => _occurredAt = DateUtils.dateOnly(_occurredAt)
+        .add(Duration(hours: picked.hour, minutes: picked.minute)));
+  }
 
-    if (pickedDate == null || !mounted) return;
+  String? _balanceProblem(int amount) {
+    final payer = _wallet;
+    if (payer == null || _type == TransactionType.income) return null;
+    return balanceProblem(payer: payer, amount: amount, old: _old, today: ref.read(todayProvider));
+  }
 
-    final pickedTime = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(_selectedDateTime),
-      builder: (pickerCtx, child) {
-        final isDark = AppTheme.isDark(pickerCtx);
-        return Theme(
-          data: Theme.of(pickerCtx).copyWith(
-            colorScheme: isDark
-                ? const ColorScheme.dark(
-                    primary: AppTheme.white,
-                    onPrimary: AppTheme.black,
-                    surface: AppTheme.darkCard,
-                    onSurface: AppTheme.white,
-                  )
-                : const ColorScheme.light(
-                    primary: AppTheme.black,
-                    onPrimary: AppTheme.white,
-                    surface: AppTheme.white,
-                    onSurface: AppTheme.black,
-                  ),
-          ),
-          child: child!,
-        );
-      },
-    );
+  /// Sisi transfer yang dompetnya sudah dihapus boleh tetap kosong: memilih dompet lain akan
+  /// mengubah saldo dompet itu.
+  bool _isDeletedSide(String? Function(TransactionModel tx) walletOf) {
+    final old = _old;
+    return old != null && old.type == TransactionType.transfer && _walletOf(walletOf(old)) == null;
+  }
 
-    if (pickedTime == null || !mounted) return;
+  bool get _sourceDeleted => _isDeletedSide((tx) => tx.sourceWalletId);
+  bool get _destinationDeleted => _isDeletedSide((tx) => tx.destinationWalletId);
 
-    setState(() {
-      _selectedDateTime = DateTime(
-        pickedDate.year,
-        pickedDate.month,
-        pickedDate.day,
-        pickedTime.hour,
-        pickedTime.minute,
-      );
-    });
+  /// Alasan transaksi belum bisa disimpan.
+  String? _problem(int amount) {
+    if (amount <= 0) return 'Nominal transaksi harus lebih besar dari Rp 0';
+    if (_isTransfer) {
+      if ((_wallet == null && !_sourceDeleted) || (_destination == null && !_destinationDeleted)) {
+        return 'Pilih dompet asal dan tujuan transfer';
+      }
+    } else if (_wallet == null) {
+      return 'Pilih dompet yang digunakan';
+    }
+    final balance = _balanceProblem(amount);
+    if (balance != null) return balance;
+    if (!_isTransfer && !_isCorrection && _category == null) return 'Kategori wajib dipilih';
+    return null;
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
-
+    if (_isLoading) return;
     final amount = CurrencyFormatter.parseInt(_amountController.text);
-    if (amount <= 0) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nominal transaksi harus lebih besar dari Rp 0')),
-      );
-      return;
-    }
+    final problem = _problem(amount);
+    if (problem != null) return setState(() => _error = problem);
 
-    final wallets = ref.read(walletsProvider).valueOrNull?.where((w) => !w.isArchived).toList() ?? [];
-
-    if (_selectedType == TransactionType.transfer) {
-      if (_selectedSourceWalletId == null || _selectedDestinationWalletId == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Pilih dompet asal dan tujuan transfer')),
-        );
-        return;
-      }
-      if (_selectedSourceWalletId == _selectedDestinationWalletId) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Dompet asal dan dompet tujuan tidak boleh sama')),
-        );
-        return;
-      }
-      // Constraint saldo untuk transfer keluar
-      final sourceWallet = wallets.where((w) => w.id == _selectedSourceWalletId).firstOrNull;
-      if (sourceWallet != null) {
-        final isSameSourceEdit = widget.initialTransaction != null &&
-            widget.initialTransaction!.sourceWalletId == sourceWallet.id &&
-            widget.initialTransaction!.type == TransactionType.transfer;
-        final available = sourceWallet.currentBalance +
-            (isSameSourceEdit ? widget.initialTransaction!.amount : 0);
-        if (amount > available) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text(
-                'Saldo ${sourceWallet.name} tidak mencukupi (Saldo: ${CurrencyFormatter.format(available)})',
-              ),
-            ),
-          );
-          return;
-        }
-      }
-    } else {
-      if (_selectedWalletId == null) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Pilih dompet yang digunakan')),
-        );
-        return;
-      }
-      // Constraint saldo untuk pengeluaran
-      if (_selectedType == TransactionType.expense) {
-        final wallet = wallets.where((w) => w.id == _selectedWalletId).firstOrNull;
-        if (wallet != null) {
-          final isSameWalletEdit = widget.initialTransaction != null &&
-              widget.initialTransaction!.walletId == wallet.id &&
-              widget.initialTransaction!.type == TransactionType.expense;
-          final available = wallet.currentBalance +
-              (isSameWalletEdit ? widget.initialTransaction!.amount : 0);
-          if (amount > available) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  'Saldo ${wallet.name} tidak mencukupi (Saldo: ${CurrencyFormatter.format(available)})',
-                ),
-              ),
-            );
-            return;
-          }
-        }
-      }
-    }
-
-    // Constraint Kategori Wajib (Item 2)
-    if (_selectedType != TransactionType.transfer) {
-      final categories = _selectedType == TransactionType.income
-          ? ref.read(incomeCategoriesProvider)
-          : ref.read(expenseCategoriesProvider);
-
-      if (categories.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              'Kategori ${_selectedType.label.toLowerCase()} belum ada. Buat kategori terlebih dahulu.',
-            ),
-            action: SnackBarAction(
-              label: 'Buat',
-              onPressed: () {
-                CategoryFormSheet.show(
-                  context,
-                  defaultType: _selectedType == TransactionType.income
-                      ? CategoryType.income
-                      : CategoryType.expense,
-                );
-              },
-            ),
-          ),
-        );
-        return;
-      }
-
-      if (_selectedCategoryId == null || _selectedCategoryId!.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Kategori transaksi wajib dipilih')),
-        );
-        return;
-      }
-    }
-
-    setState(() => _isLoading = true);
-
+    setState(() {
+      _error = null;
+      _isLoading = true;
+    });
+    final notifier = ref.read(transactionsProvider.notifier);
+    final walletId = _isTransfer ? null : _wallet?.id;
+    final sourceId = _isTransfer ? _wallet?.id : null;
+    final destinationId = _isTransfer ? _destination?.id : null;
+    final categoryId = _isTransfer ? null : _category?.id;
+    final budgetId = _type == TransactionType.expense ? _budget?.id : null;
     try {
-      if (widget.initialTransaction != null) {
-        await ref.read(transactionsProvider.notifier).updateTransaction(
-              id: widget.initialTransaction!.id,
-              type: _selectedType,
-              amount: amount,
-              walletId: _selectedType != TransactionType.transfer ? _selectedWalletId : null,
-              sourceWalletId:
-                  _selectedType == TransactionType.transfer ? _selectedSourceWalletId : null,
-              destinationWalletId:
-                  _selectedType == TransactionType.transfer ? _selectedDestinationWalletId : null,
-              categoryId:
-                  _selectedType != TransactionType.transfer ? _selectedCategoryId : null,
-              budgetId:
-                  _selectedType == TransactionType.expense ? _selectedBudgetId : null,
-              occurredAt: _selectedDateTime,
-              note: _noteController.text,
-            );
+      final old = _old;
+      if (old == null) {
+        await notifier.createTransaction(
+          type: _type,
+          amount: amount,
+          walletId: walletId,
+          sourceWalletId: sourceId,
+          destinationWalletId: destinationId,
+          categoryId: categoryId,
+          budgetId: budgetId,
+          occurredAt: _occurredAt,
+          note: _noteController.text,
+        );
       } else {
-        await ref.read(transactionsProvider.notifier).createTransaction(
-              type: _selectedType,
-              amount: amount,
-              walletId: _selectedType != TransactionType.transfer ? _selectedWalletId : null,
-              sourceWalletId:
-                  _selectedType == TransactionType.transfer ? _selectedSourceWalletId : null,
-              destinationWalletId:
-                  _selectedType == TransactionType.transfer ? _selectedDestinationWalletId : null,
-              categoryId:
-                  _selectedType != TransactionType.transfer ? _selectedCategoryId : null,
-              budgetId:
-                  _selectedType == TransactionType.expense ? _selectedBudgetId : null,
-              occurredAt: _selectedDateTime,
-              note: _noteController.text,
-            );
-      }
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Terjadi kesalahan: $e')),
+        await notifier.updateTransaction(
+          id: old.id,
+          type: _type,
+          amount: amount,
+          walletId: walletId,
+          sourceWalletId: sourceId,
+          destinationWalletId: destinationId,
+          categoryId: categoryId,
+          budgetId: budgetId,
+          occurredAt: _occurredAt,
+          note: _noteController.text,
         );
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+    } catch (e) {
+      if (!mounted) return;
+      return setState(() {
+        _isLoading = false;
+        _error = e is LedgerException ? e.message : 'Gagal menyimpan. Coba lagi.';
+      });
     }
+    // Form bisa sudah ditutup dengan tombol kembali selama menyimpan. Tombol simpan sengaja tetap
+    // mati sampai animasi tutup selesai.
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context).pop();
+  }
+
+  List<Choice> _walletChoices(BuildContext context, {required String? selected, String? except}) {
+    final swatches = ref.watch(walletSwatchesProvider);
+    final keep = {selected, _old?.walletId, _old?.sourceWalletId, _old?.destinationWalletId};
+    return [
+      for (final w in _wallets)
+        if (w.id != except && (!w.isArchived || keep.contains(w.id)))
+          (
+            id: w.id,
+            label: w.isArchived ? '${w.name} (arsip)' : w.name,
+            detail: CurrencyFormatter.format(w.currentBalance),
+            icon: Visuals.walletIcon(w.type),
+            color: swatches.colorOf(context, w.id),
+          ),
+    ];
+  }
+
+  List<Choice> _categoryChoices(BuildContext context) {
+    final swatches = ref.watch(categorySwatchesProvider);
+    final selected = _category?.id;
+    return [
+      for (final c in _categories)
+        if (c.id == selected || c.type == _categoryType && (!c.isArchived || c.id == _old?.categoryId))
+          (
+            id: c.id,
+            label: c.isArchived ? '${c.name} (arsip)' : c.name,
+            detail: null,
+            icon: CategoryIconHelper.getIcon(c.icon),
+            color: swatches.colorOf(context, c.id),
+          ),
+    ];
+  }
+
+  /// [left] berisi sisa tiap kuota pada tanggal transaksi, kosong selama masih dihitung.
+  List<Choice> _budgetChoices(BuildContext context, Map<String, int> left) {
+    final swatches = ref.watch(budgetSwatchesProvider);
+    String detail(DailyBudgetModel b) {
+      final amount = left[b.id];
+      if (amount == null) return b.period.label;
+      return '${b.period.label} · ${amount < 0 ? 'lewat' : 'sisa'} ${CurrencyFormatter.format(amount.abs())}';
+    }
+
+    return [
+      for (final b in _budgets)
+        if (b.isActive || b.id == _budgetId || b.id == _old?.budgetId)
+          (
+            id: b.id,
+            label: b.isActive ? b.name : '${b.name} (nonaktif)',
+            detail: detail(b),
+            icon: Visuals.budget(b.name).icon,
+            color: swatches.colorOf(context, b.id),
+          ),
+    ];
   }
 
   @override
   Widget build(BuildContext context) {
-    final isEdit = widget.initialTransaction != null;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    ref.watch(walletsProvider);
+    ref.watch(categoriesProvider);
+    ref.watch(budgetsProvider);
+    ref.watch(todayProvider);
 
-    final wallets = ref.watch(walletsProvider).valueOrNull?.where((w) => !w.isArchived).toList() ?? [];
-    final categories = _selectedType == TransactionType.income
-        ? ref.watch(incomeCategoriesProvider)
-        : ref.watch(expenseCategoriesProvider);
-    final budgets = ref.watch(budgetsProvider).valueOrNull?.where((b) => b.isActive).toList() ?? [];
-
-    // Auto-select first wallet if only one wallet exists and none selected
-    if (wallets.isNotEmpty && _selectedWalletId == null && _selectedType != TransactionType.transfer) {
-      _selectedWalletId = wallets.first.id;
-    }
-    if (wallets.length >= 2 && _selectedType == TransactionType.transfer) {
-      _selectedSourceWalletId ??= wallets[0].id;
-      _selectedDestinationWalletId ??= wallets[1].id;
-    }
-
-    // Over-budget check for Expense (PRD Bab 7)
-    final inputAmount = CurrencyFormatter.parseInt(_amountController.text);
-    DailyBudgetModel? selectedBudget;
-    if (_selectedType == TransactionType.expense && _selectedBudgetId != null) {
-      try {
-        selectedBudget = budgets.firstWhere((b) => b.id == _selectedBudgetId);
-      } catch (_) {}
-    }
-    final isOverBudgetWarning = selectedBudget != null && inputAmount > selectedBudget.remaining;
-
-    // Balance constraint check for UI warning
-    int availableBalance = 0;
-    String? sourceWalletName;
-    bool isInsufficientBalance = false;
-
-    if (_selectedType == TransactionType.expense) {
-      final w = wallets.where((w) => w.id == _selectedWalletId).firstOrNull;
-      if (w != null) {
-        sourceWalletName = w.name;
-        final isSameWalletEdit = widget.initialTransaction != null &&
-            widget.initialTransaction!.walletId == w.id &&
-            widget.initialTransaction!.type == TransactionType.expense;
-        availableBalance = w.currentBalance + (isSameWalletEdit ? widget.initialTransaction!.amount : 0);
-        isInsufficientBalance = inputAmount > availableBalance;
-      }
-    } else if (_selectedType == TransactionType.transfer) {
-      final w = wallets.where((w) => w.id == _selectedSourceWalletId).firstOrNull;
-      if (w != null) {
-        sourceWalletName = w.name;
-        final isSameSourceEdit = widget.initialTransaction != null &&
-            widget.initialTransaction!.sourceWalletId == w.id &&
-            widget.initialTransaction!.type == TransactionType.transfer;
-        availableBalance = w.currentBalance + (isSameSourceEdit ? widget.initialTransaction!.amount : 0);
-        isInsufficientBalance = inputAmount > availableBalance;
-      }
-    }
-
-    final screenHeight = MediaQuery.of(context).size.height;
-    final topPadding = MediaQuery.of(context).padding.top;
-
-    // Batasi tinggi maksimal agar benar-benar berada di area bawah (seperti sheet di dompet dan kuota: ~50-55% layar)
-    // Saat keyboard terbuka, sesuaikan dinamis di atas keyboard dengan tetap menjaga jarak dari appbar.
-    final maxAllowedHeight = bottomInset > 0
-        ? screenHeight - topPadding - kToolbarHeight - 16
-        : screenHeight * 0.55;
-
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: maxAllowedHeight,
+    final look = switch (_type) {
+      TransactionType.expense => (icon: Icons.north_east_rounded, color: AppTheme.expense(context)),
+      TransactionType.income => (icon: Icons.south_west_rounded, color: AppTheme.income(context)),
+      TransactionType.transfer => (icon: Icons.swap_horiz_rounded, color: AppTheme.transfer(context)),
+    };
+    return Theme(
+      data: AppTheme.forAccent(look.color, Theme.of(context).brightness),
+      child: SheetFrame(
+        title: _old != null ? 'Edit Transaksi' : 'Catat Transaksi',
+        icon: look.icon,
+        color: look.color,
+        error: _error,
+        footer: SubmitButton(
+          label: _old != null ? 'Simpan Perubahan' : 'Catat Transaksi',
+          loading: _isLoading,
+          onPressed: _submit,
+        ),
+        child: AbsorbPointer(absorbing: _isLoading, child: Builder(builder: _buildFields)),
       ),
-      padding: EdgeInsets.only(
-        top: 20,
-        left: 20,
-        right: 20,
-        bottom: bottomInset + 20,
-      ),
-      decoration: BoxDecoration(
-        color: AppTheme.cardBg(context),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Handle indicator
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppTheme.border(context),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
+    );
+  }
 
-              // Title
-              Text(
-                isEdit ? 'Edit Transaksi' : 'Catat Transaksi',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.textPrimary(context),
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Type Switcher: Pengeluaran | Pemasukan | Transfer
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppTheme.subtleBg(context),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    _TypeTab(
-                      label: 'Pengeluaran',
-                      isSelected: _selectedType == TransactionType.expense,
-                      onTap: () => setState(() {
-                        _selectedType = TransactionType.expense;
-                        _selectedCategoryId = null;
-                      }),
-                    ),
-                    _TypeTab(
-                      label: 'Pemasukan',
-                      isSelected: _selectedType == TransactionType.income,
-                      onTap: () => setState(() {
-                        _selectedType = TransactionType.income;
-                        _selectedBudgetId = null;
-                        _selectedCategoryId = null;
-                      }),
-                    ),
-                    _TypeTab(
-                      label: 'Transfer',
-                      isSelected: _selectedType == TransactionType.transfer,
-                      onTap: () => setState(() {
-                        _selectedType = TransactionType.transfer;
-                        _selectedBudgetId = null;
-                        _selectedCategoryId = null;
-                      }),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Nominal Input (Besar & Prominen)
-              Text(
-                'Nominal (Rp)',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-              const SizedBox(height: 6),
-              TextFormField(
-                controller: _amountController,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                onChanged: _onAmountChanged,
-                style: TextStyle(
-                  fontSize: 22,
-                  fontWeight: FontWeight.w800,
-                  color: AppTheme.textPrimary(context),
-                ),
-                decoration: const InputDecoration(
-                  hintText: 'Rp 0',
-                  contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                ),
-              ),
-              if (isInsufficientBalance && inputAmount > 0) ...[
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Icon(Icons.error_outline_rounded, size: 16, color: AppTheme.error(context)),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        'Saldo ${sourceWalletName ?? "dompet"} tidak mencukupi (Tersedia: ${CurrencyFormatter.format(availableBalance)})',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w500,
-                          color: AppTheme.error(context),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-              const SizedBox(height: 14),
-
-              // Over-Budget Warning Notice (Prinsip PRD: tidak menghakimi)
-              if (isOverBudgetWarning) ...[
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.subtleBg(context),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.borderStrong(context), width: 1.5),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.warning_amber_rounded, size: 20, color: AppTheme.textPrimary(context)),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          'Nominal ini melebihi sisa kuota "${selectedBudget.name}" (${CurrencyFormatter.format(selectedBudget.remaining)}). Transaksi tetap dapat disimpan.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w500,
-                            color: AppTheme.textPrimary(context),
-                            height: 1.3,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              // Wallet Selector (Income / Expense)
-              if (_selectedType != TransactionType.transfer) ...[
-                Text(
-                  'Dompet',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary(context),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedWalletId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  ),
-                  items: wallets.map((w) {
-                    return DropdownMenuItem(
-                      value: w.id,
-                      child: Text(
-                        '${w.name} (${CurrencyFormatter.format(w.currentBalance)})',
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  }).toList(),
-                  onChanged: (val) => setState(() => _selectedWalletId = val),
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              // Transfer: Source & Destination Wallets
-              if (_selectedType == TransactionType.transfer) ...[
-                Text(
-                  'Dari Dompet (Sumber)',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary(context)),
-                ),
-                const SizedBox(height: 6),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedSourceWalletId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  ),
-                  items: wallets.map((w) {
-                    return DropdownMenuItem(
-                      value: w.id,
-                      child: Text('${w.name} (${CurrencyFormatter.format(w.currentBalance)})', overflow: TextOverflow.ellipsis),
-                    );
-                  }).toList(),
-                  onChanged: (val) => setState(() => _selectedSourceWalletId = val),
-                ),
-                const SizedBox(height: 12),
-
-                Text(
-                  'Ke Dompet (Tujuan)',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textPrimary(context)),
-                ),
-                const SizedBox(height: 6),
-                DropdownButtonFormField<String>(
-                  initialValue: _selectedDestinationWalletId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  ),
-                  items: wallets.map((w) {
-                    return DropdownMenuItem(
-                      value: w.id,
-                      child: Text('${w.name} (${CurrencyFormatter.format(w.currentBalance)})', overflow: TextOverflow.ellipsis),
-                    );
-                  }).toList(),
-                  onChanged: (val) => setState(() => _selectedDestinationWalletId = val),
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              // Kuota (Khusus Pengeluaran)
-              if (_selectedType == TransactionType.expense && budgets.isNotEmpty) ...[
-                Text(
-                  'Kuota (Opsional)',
-                  style: TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                    color: AppTheme.textPrimary(context),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                DropdownButtonFormField<String?>(
-                  initialValue: _selectedBudgetId,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  ),
-                  items: [
-                    const DropdownMenuItem(
-                      value: null,
-                      child: Text('Tanpa Kuota', overflow: TextOverflow.ellipsis),
-                    ),
-                    ...budgets.map((b) {
-                      return DropdownMenuItem(
-                        value: b.id,
-                        child: Text(
-                          '${b.name} (${b.period.label} • Sisa: ${CurrencyFormatter.format(b.remaining)})',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      );
-                    }),
-                  ],
-                  onChanged: (val) => setState(() => _selectedBudgetId = val),
-                ),
-                const SizedBox(height: 14),
-              ],
-
-              // Kategori (Wajib untuk Income & Expense)
-              if (_selectedType != TransactionType.transfer) ...[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Kategori (Wajib)',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textPrimary(context),
-                      ),
-                    ),
-                    if (categories.isNotEmpty)
-                      InkWell(
-                        onTap: () {
-                          CategoryFormSheet.show(
-                            context,
-                            defaultType: _selectedType == TransactionType.income
-                                ? CategoryType.income
-                                : CategoryType.expense,
-                          );
-                        },
-                        borderRadius: BorderRadius.circular(6),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                          child: Text(
-                            '+ Tambah Kategori',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textSecondary(context),
-                            ),
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                if (categories.isEmpty)
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: AppTheme.chipBg(context),
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: AppTheme.border(context)),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.warning_amber_rounded,
-                          size: 20,
-                          color: AppTheme.textSecondary(context),
-                        ),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Belum ada kategori ${_selectedType.label.toLowerCase()}. Buat kategori terlebih dahulu.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AppTheme.textPrimary(context),
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        ElevatedButton.icon(
-                          onPressed: () {
-                            CategoryFormSheet.show(
-                              context,
-                              defaultType: _selectedType == TransactionType.income
-                                  ? CategoryType.income
-                                  : CategoryType.expense,
-                            );
-                          },
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.primaryButtonBg(context),
-                            foregroundColor: AppTheme.primaryButtonText(context),
-                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                            elevation: 0,
-                          ),
-                          icon: const Icon(Icons.add_rounded, size: 14),
-                          label: const Text('Buat', style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold)),
-                        ),
-                      ],
-                    ),
-                  )
-                else
-                  DropdownButtonFormField<String>(
-                    initialValue: _selectedCategoryId,
-                    isExpanded: true,
-                    hint: const Text('Pilih Kategori'),
-                    decoration: const InputDecoration(
-                      contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                    ),
-                    items: categories.map((c) {
-                      return DropdownMenuItem(
-                        value: c.id,
-                        child: Text(c.name, overflow: TextOverflow.ellipsis),
-                      );
-                    }).toList(),
-                    validator: (val) {
-                      if (val == null || val.isEmpty) {
-                        return 'Kategori wajib dipilih';
-                      }
-                      return null;
-                    },
-                    onChanged: (val) => setState(() => _selectedCategoryId = val),
-                  ),
-                const SizedBox(height: 14),
-              ],
-
-              // Tanggal & Waktu
-              Text(
-                'Tanggal & Waktu Transaksi',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-              const SizedBox(height: 6),
-              InkWell(
-                onTap: _pickDateTime,
-                borderRadius: BorderRadius.circular(12),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                  decoration: BoxDecoration(
-                    color: AppTheme.inputBg(context),
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: AppTheme.border(context)),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.calendar_today_rounded, size: 18, color: AppTheme.textPrimary(context)),
-                      const SizedBox(width: 12),
-                      Text(
-                        DateFormatter.formatDateTime(_selectedDateTime),
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w500,
-                          color: AppTheme.textPrimary(context),
-                        ),
-                      ),
-                      const Spacer(),
-                      Icon(Icons.arrow_drop_down_rounded, color: AppTheme.textSecondary(context)),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 14),
-
-              // Catatan (Opsional)
-              Text(
-                'Catatan (Opsional)',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-              const SizedBox(height: 6),
-              TextFormField(
-                controller: _noteController,
-                textCapitalization: TextCapitalization.sentences,
-                decoration: const InputDecoration(
-                  hintText: 'Contoh: Makan siang nasi padang',
-                  contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                ),
-              ),
-              const SizedBox(height: 22),
-
-              // Tombol Simpan Transaksi
-              ElevatedButton(
-                onPressed: _isLoading ? null : _submit,
-                child: _isLoading
-                    ? SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppTheme.primaryButtonText(context),
-                        ),
-                      )
-                    : Text(
-                        isEdit ? 'Simpan Perubahan' : 'Catat Transaksi',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-              ),
+  Widget _buildFields(BuildContext context) {
+    const gap = SizedBox(height: 16);
+    final amount = CurrencyFormatter.parseInt(_amountController.text);
+    final shortage = _balanceProblem(amount);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Tiga label ini hanya muat utuh sampai sedikit di atas ukuran teks biasa.
+        MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.15,
+          child: SegmentedTabs<TransactionType>(
+            items: [
+              for (final type in const [
+                TransactionType.expense,
+                TransactionType.income,
+                TransactionType.transfer,
+              ])
+                if (!_isCorrection || type != TransactionType.transfer)
+                  (value: type, label: type.label, icon: null, color: null),
             ],
+            value: _type,
+            onChanged: (type) => _change(() => _type = type),
           ),
         ),
+        const SizedBox(height: 12),
+        AmountField(controller: _amountController, onChanged: (_) => _change(() {})),
+        if (shortage != null) ...[
+          const SizedBox(height: 10),
+          FormNotice(icon: Icons.error_outline_rounded, color: AppTheme.error(context), text: shortage),
+        ],
+        if (_isCorrection) ...[
+          const SizedBox(height: 10),
+          FormNotice(
+            icon: Icons.tune_rounded,
+            color: AppTheme.warning(context),
+            text: 'Koreksi saldo tidak memakai kategori dan tidak dihitung ke kuota.',
+          ),
+        ],
+        gap,
+        if (_isTransfer)
+          ..._transferFields(context)
+        else ...[
+          if (!_isCorrection) ...[_categoryField(context), gap],
+          ChoiceField(
+            label: 'Dompet',
+            hint: 'Pilih dompet',
+            hintIcon: Icons.account_balance_wallet_outlined,
+            value: _wallet?.id,
+            choices: _walletChoices(context, selected: _wallet?.id),
+            onChanged: _pickWallet,
+          ),
+          if (_type == TransactionType.expense && !_isCorrection) ..._budgetField(context, amount),
+        ],
+        gap,
+        DateTimeFields(
+          value: _occurredAt,
+          onPickDate: () => _pickDate(context),
+          onPickTime: () => _pickTime(context),
+        ),
+        if (!_isCorrection) ...[
+          gap,
+          const FieldLabel('Catatan (Opsional)'),
+          TextFormField(
+            controller: _noteController,
+            textCapitalization: TextCapitalization.sentences,
+            keyboardType: TextInputType.text,
+            textInputAction: TextInputAction.done,
+            minLines: 1,
+            maxLines: 3,
+            decoration: const InputDecoration(hintText: 'Contoh: Makan siang nasi padang'),
+          ),
+        ],
+      ],
+    );
+  }
+
+  List<Widget> _transferFields(BuildContext context) => [
+        ChoiceField(
+          label: 'Dari Dompet (Sumber)',
+          hint: _sourceDeleted ? 'Dompet terhapus' : 'Pilih dompet asal',
+          hintIcon: Icons.account_balance_wallet_outlined,
+          value: _wallet?.id,
+          choices: _walletChoices(context, selected: _wallet?.id),
+          onChanged: _pickWallet,
+        ),
+        const SizedBox(height: 16),
+        ChoiceField(
+          label: 'Ke Dompet (Tujuan)',
+          hint: _destinationDeleted ? 'Dompet terhapus' : 'Pilih dompet tujuan',
+          hintIcon: Icons.account_balance_wallet_outlined,
+          value: _destination?.id,
+          choices: _walletChoices(context, selected: _destination?.id, except: _wallet?.id),
+          onChanged: (id) => _change(() => _destinationId = id),
+        ),
+      ];
+
+  Widget _categoryField(BuildContext context) {
+    final choices = _categoryChoices(context);
+    void add() => CategoryFormSheet.show(context, defaultType: _categoryType);
+
+    if (choices.isEmpty) {
+      return FormNotice(
+        icon: Icons.category_outlined,
+        color: AppTheme.warning(context),
+        text: 'Belum ada kategori ${_type.label.toLowerCase()}. Buat kategori terlebih dahulu.',
+        action: ElevatedButton(
+          onPressed: add,
+          style: ElevatedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+          ),
+          child: const Text('Buat'),
+        ),
+      );
+    }
+    return ChoiceField(
+      label: 'Kategori',
+      hint: 'Pilih Kategori',
+      hintIcon: Icons.category_outlined,
+      value: _category?.id,
+      choices: choices,
+      onChanged: (id) => _change(() => _categoryIds[_type] = id),
+      action: TextButton(
+        onPressed: add,
+        style: TextButton.styleFrom(textStyle: const TextStyle(
+          fontFamily: AppTheme.fontFamily,
+          fontSize: 13,
+          fontWeight: FontWeight.w700,
+        )),
+        child: const Text('+ Tambah Kategori'),
       ),
     );
   }
-}
 
-class _TypeTab extends StatelessWidget {
-  final String label;
-  final bool isSelected;
-  final VoidCallback onTap;
+  List<Widget> _budgetField(BuildContext context, int amount) {
+    final localDate = DateFormatter.toLocalDate(_occurredAt);
+    final left = {
+      for (final b in ref.watch(_budgetsOnDateProvider(localDate)).valueOrNull ?? const <DailyBudgetModel>[])
+        b.id: budgetLeft(b, _old, localDate),
+    };
+    final choices = _budgetChoices(context, left);
+    if (choices.isEmpty) return const [];
 
-  const _TypeTab({
-    required this.label,
-    required this.isSelected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: isSelected ? AppTheme.primaryButtonBg(context) : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
+    final selected = _budget;
+    final selectedLeft = left[selected?.id];
+    return [
+      const SizedBox(height: 16),
+      ChoiceField(
+        label: 'Kuota (Opsional)',
+        hint: 'Tanpa Kuota',
+        hintIcon: Icons.pie_chart_outline_rounded,
+        value: selected?.id ?? '',
+        choices: [
+          (
+            id: '',
+            label: 'Tanpa Kuota',
+            detail: null,
+            icon: Icons.block_rounded,
+            color: AppTheme.textSecondary(context),
           ),
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                color: isSelected ? AppTheme.primaryButtonText(context) : AppTheme.textSecondary(context),
-              ),
-            ),
-          ),
-        ),
+          ...choices,
+        ],
+        onChanged: (id) => _change(() => _budgetId = id.isEmpty ? null : id),
       ),
-    );
+      if (selected != null && selectedLeft != null && amount > selectedLeft) ...[
+        const SizedBox(height: 10),
+        FormNotice(
+          icon: Icons.warning_amber_rounded,
+          color: AppTheme.warning(context),
+          text: 'Nominal ini melebihi sisa kuota "${selected.name}" '
+              '(${CurrencyFormatter.format(math.max(0, selectedLeft))}). Transaksi tetap dapat disimpan.',
+        ),
+      ],
+    ];
   }
 }

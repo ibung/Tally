@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:tally/core/utils/formatters.dart';
+import 'package:tally/features/categories/presentation/providers/category_providers.dart';
 import 'package:tally/features/history/presentation/history_screen.dart';
 import 'package:tally/features/history/presentation/providers/history_providers.dart';
 import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
 import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
+import 'package:tally/shared/models/category_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
 import 'package:tally/shared/models/wallet_model.dart';
 import 'package:tally/shared/repositories/transaction_repository.dart';
@@ -14,6 +17,7 @@ import 'package:tally/shared/repositories/wallet_repository.dart';
 // Fake Transaction Repository for History Tests
 class FakeHistoryTransactionRepository implements TransactionRepository {
   final List<TransactionModel> _transactions = [];
+  bool failDelete = false;
 
   void addTx(TransactionModel tx) => _transactions.add(tx);
 
@@ -26,7 +30,7 @@ class FakeHistoryTransactionRepository implements TransactionRepository {
     String? endDate,
     String? searchQuery,
     String? categoryId,
-    int limit = 100,
+    int limit = -1,
     int offset = 0,
   }) async {
     var result = List<TransactionModel>.from(_transactions);
@@ -50,6 +54,11 @@ class FakeHistoryTransactionRepository implements TransactionRepository {
     }
     if (endDate != null) {
       result = result.where((t) => t.localDate.compareTo(endDate) <= 0).toList();
+    }
+    if (categoryId == kUncategorizedCategoryId) {
+      result = result.where((t) => t.categoryId == null).toList();
+    } else if (categoryId != null) {
+      result = result.where((t) => t.categoryId == categoryId).toList();
     }
     if (searchQuery != null && searchQuery.trim().isNotEmpty) {
       final q = searchQuery.toLowerCase();
@@ -92,6 +101,7 @@ class FakeHistoryTransactionRepository implements TransactionRepository {
 
   @override
   Future<int> delete(String id) async {
+    if (failDelete) throw StateError('database terkunci');
     _transactions.removeWhere((t) => t.id == id);
     return 1;
   }
@@ -99,13 +109,13 @@ class FakeHistoryTransactionRepository implements TransactionRepository {
   @override
   Future<({int income, int expense})> getDailySummary(String localDate) async =>
       (income: 0, expense: 0);
-
-  @override
-  Future<int> getBudgetSpentForDate(String budgetId, String localDate) async => 0;
 }
 
 // Fake Wallet Repository
 class FakeHistoryWalletRepository implements WalletRepository {
+  @override
+  Future<int> countOwnTransactions(String id) async => 0;
+
   final List<WalletModel> _wallets = [];
 
   void addWallet(WalletModel wallet) => _wallets.add(wallet);
@@ -149,10 +159,55 @@ class FakeHistoryWalletRepository implements WalletRepository {
 
   @override
   Future<int> getWalletBalance(String walletId, {String? upToLocalDate}) async => 500000;
+}
+
+class FakeCategories extends CategoriesNotifier {
+  FakeCategories(this.items);
+
+  final List<CategoryModel> items;
 
   @override
-  Future<int> getTotalBalance() async => 500000;
+  Future<List<CategoryModel>> build() async => items;
 }
+
+CategoryModel _category(String id, CategoryType type, {bool archived = false}) => CategoryModel(
+      id: id,
+      name: id,
+      type: type,
+      icon: 'food',
+      isArchived: archived,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+
+WalletModel _wallet(String id, {bool archived = false}) => WalletModel(
+      id: id,
+      name: id,
+      isArchived: archived,
+      createdAt: DateTime(2026),
+      updatedAt: DateTime(2026),
+    );
+
+TransactionModel _tx(
+  String id,
+  TransactionType type,
+  int amount,
+  DateTime at, {
+  String? category,
+  String? note,
+}) =>
+    TransactionModel(
+      id: id,
+      type: type,
+      amount: amount,
+      categoryId: category,
+      categoryName: category,
+      note: note,
+      occurredAt: at,
+      localDate: DateFormatter.toLocalDate(at),
+      createdAt: at,
+      updatedAt: at,
+    );
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -443,6 +498,184 @@ void main() {
       // Should only show Belanja
       expect(find.text('Belanja'), findsOneWidget);
       expect(find.text('Gaji'), findsNothing);
+    });
+  });
+
+  group('Aturan filter', () {
+    final categories = [
+      _category('Makan', CategoryType.expense),
+      _category('Gaji', CategoryType.income),
+    ];
+
+    test('kategori yang bukan milik jenis yang dipilih dilepas', () {
+      const gaji = HistoryFilterState(categoryId: 'Gaji', categoryName: 'Gaji');
+      String? after(TransactionType? type) =>
+          gaji.copyWith(type: type).pruned(categories: categories).categoryId;
+      expect(after(null), 'Gaji');
+      expect(after(TransactionType.income), 'Gaji');
+      expect(after(TransactionType.expense), isNull);
+      expect(after(TransactionType.transfer), isNull);
+    });
+
+    test('dompet dan kategori yang sudah dihapus dilepas, yang belum dimuat dibiarkan', () {
+      const filter = HistoryFilterState(walletId: 'lama', categoryId: 'lama', searchQuery: 'kopi');
+      expect(identical(filter.pruned(), filter), isTrue);
+      final pruned = filter.pruned(wallets: [_wallet('BCA')], categories: categories);
+      expect((pruned.walletId, pruned.categoryId, pruned.searchQuery), (null, null, 'kopi'));
+    });
+
+    test('"Tanpa kategori" tidak memuat transfer dan koreksi saldo', () async {
+      final at = DateTime(2026, 10, 10, 9);
+      fakeRepo
+        ..addTx(_tx('polos', TransactionType.expense, 1000, at))
+        ..addTx(_tx('transfer', TransactionType.transfer, 1000, at))
+        ..addTx(_tx('koreksi', TransactionType.expense, 1000, at, note: 'Koreksi Saldo'));
+      final container = ProviderContainer(
+        overrides: [transactionRepositoryProvider.overrideWithValue(fakeRepo)],
+      );
+      addTearDown(container.dispose);
+      container.read(historyFilterProvider.notifier).state =
+          const HistoryFilterState(categoryId: kUncategorizedCategoryId);
+      final list = await container.read(historyTransactionsProvider.future);
+      expect(list.map((t) => t.id), ['polos']);
+    });
+
+    test('daftar dikelompokkan per hari dengan selisih hari itu', () async {
+      fakeRepo
+        ..addTx(_tx('a', TransactionType.income, 50000, DateTime(2026, 10, 10, 12)))
+        ..addTx(_tx('b', TransactionType.expense, 20000, DateTime(2026, 10, 10, 11)))
+        ..addTx(_tx('c', TransactionType.transfer, 70000, DateTime(2026, 10, 10, 10)))
+        ..addTx(_tx('d', TransactionType.expense, 5000, DateTime(2026, 10, 10, 9), note: 'Koreksi Saldo'))
+        ..addTx(_tx('e', TransactionType.expense, 8000, DateTime(2026, 10, 9, 9)));
+      final container = ProviderContainer(
+        overrides: [transactionRepositoryProvider.overrideWithValue(fakeRepo)],
+      );
+      addTearDown(container.dispose);
+      await container.read(historyTransactionsProvider.future);
+      final rows = [
+        for (final item in container.read(historyItemsProvider))
+          switch (item) {
+            HistoryDay(:final localDate, :final net) => '$localDate $net',
+            HistoryEntry(:final tx, :final isFirst, :final isLast) =>
+              '${tx.id}${isFirst ? ' awal' : ''}${isLast ? ' akhir' : ''}',
+          },
+      ];
+      expect(rows, ['2026-10-10 30000', 'a awal', 'b', 'c', 'd akhir', '2026-10-09 -8000', 'e awal akhir']);
+    });
+  });
+
+  group('Pencarian, lembar filter, dan geser hapus', () {
+    Future<ProviderContainer> pumpHistory(WidgetTester tester) async {
+      tester.view.physicalSize = const Size(400, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      fakeRepo
+        ..addTx(_tx('makan', TransactionType.expense, 30000, DateTime(2026, 10, 10, 9), category: 'Makan'))
+        ..addTx(_tx('gaji', TransactionType.income, 90000, DateTime(2026, 10, 9, 9), category: 'Gaji'));
+      fakeWalletRepo
+        ..addWallet(_wallet('BCA'))
+        ..addWallet(_wallet('Dana', archived: true));
+      final container = ProviderContainer(overrides: [
+        transactionRepositoryProvider.overrideWithValue(fakeRepo),
+        walletRepositoryProvider.overrideWithValue(fakeWalletRepo),
+        categoriesProvider.overrideWith(() => FakeCategories([
+              _category('Makan', CategoryType.expense),
+              _category('Jajan', CategoryType.expense, archived: true),
+              _category('Gaji', CategoryType.income),
+            ])),
+      ]);
+      addTearDown(container.dispose);
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: HistoryScreen()),
+      ));
+      await tester.pumpAndSettle();
+      return container;
+    }
+
+    testWidgets('pencarian menunggu ketikan selesai, bisa dihapus, dan bisa direset', (tester) async {
+      final container = await pumpHistory(tester);
+      await tester.enterText(find.byType(TextField), 'mak');
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(container.read(historyFilterProvider).searchQuery, isNull);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(container.read(historyFilterProvider).searchQuery, 'mak');
+      await tester.pumpAndSettle();
+      expect(find.text('1 Transaksi'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Hapus pencarian'));
+      await tester.pumpAndSettle();
+      expect(container.read(historyFilterProvider).searchQuery, isNull);
+      expect(find.text('2 Transaksi'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), 'zzz');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.pumpAndSettle();
+      expect(find.text('Tidak ada transaksi ditemukan'), findsOneWidget);
+      await tester.tap(find.text('Reset filter'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 Transaksi'), findsOneWidget);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, isEmpty);
+    });
+
+    testWidgets('mengganti jenis melepas kategori yang tidak cocok', (tester) async {
+      final container = await pumpHistory(tester);
+      container.read(historyFilterProvider.notifier).state =
+          const HistoryFilterState(categoryId: 'Gaji', categoryName: 'Gaji');
+      await tester.pumpAndSettle();
+      expect(find.text('1 Transaksi'), findsOneWidget);
+      await tester.tap(find.text('Pengeluaran'));
+      await tester.pumpAndSettle();
+      expect(container.read(historyFilterProvider).categoryId, isNull);
+      expect(find.text('Makan'), findsOneWidget);
+    });
+
+    testWidgets('lembar filter memuat arsip dan kategori mengikuti jenis', (tester) async {
+      final container = await pumpHistory(tester);
+      await tester.tap(find.byTooltip('Filter'));
+      await tester.pumpAndSettle();
+      final sheet = find.byType(BottomSheet);
+      Finder choice(String label) => find.descendant(of: sheet, matching: find.text(label));
+
+      Future<void> choose(String label) async {
+        await tester.ensureVisible(choice(label));
+        await tester.pumpAndSettle();
+        await tester.tap(choice(label));
+        await tester.pumpAndSettle();
+      }
+
+      await choose('Gaji');
+      await choose('Pengeluaran');
+      expect(choice('Gaji'), findsNothing);
+      await choose('Dana (arsip)');
+      await choose('Jajan (arsip)');
+      expect(container.read(historyFilterProvider).hasActiveFilter, isFalse,
+          reason: 'belum diterapkan');
+      await tester.tap(find.text('Terapkan filter'));
+      await tester.pumpAndSettle();
+      final filter = container.read(historyFilterProvider);
+      expect((filter.type, filter.walletId, filter.categoryId),
+          (TransactionType.expense, 'Dana', 'Jajan'));
+
+      // Tiap filter terlihat di layar dan dilepas dengan mengetuknya
+      await tester.tap(find.text('Dana (arsip)'));
+      await tester.pumpAndSettle();
+      expect(container.read(historyFilterProvider).walletId, isNull);
+      await tester.tap(find.text('Reset'));
+      await tester.pumpAndSettle();
+      expect(container.read(historyFilterProvider).hasActiveFilter, isFalse);
+    });
+
+    testWidgets('geser hapus yang gagal mengembalikan barisnya dan memberi tahu', (tester) async {
+      await pumpHistory(tester);
+      fakeRepo.failDelete = true;
+      await tester.drag(find.byKey(const Key('tx_makan')), const Offset(-380, 0));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ElevatedButton, 'Hapus'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Gagal menghapus. Coba lagi.'), findsOneWidget);
+      expect(find.text('Makan').hitTestable(), findsOneWidget);
     });
   });
 }

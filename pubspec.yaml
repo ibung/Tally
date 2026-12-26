@@ -1,7 +1,7 @@
 name: tally
 description: "Tally - Personal Finance Manager"
 publish_to: 'none'
-version: 1.0.0+1
+version: 2.0.0+3000
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -21,7 +21,9 @@ dependencies:
   path: ^1.9.0
 
   # Internationalization (date & currency format)
-  intl: ^0.19.0
+  flutter_localizations:
+    sdk: flutter
+  intl: ^0.20.2
 
   # Utilities
   uuid: ^4.6.0
@@ -33,6 +35,8 @@ dependencies:
   http: ^1.2.0
   pdf: ^3.12.0
   printing: ^5.14.3
+  flutter_local_notifications: ^22.3.3
+  timezone: ^0.11.2
 
 dev_dependencies:
   flutter_test:
@@ -47,7 +51,25 @@ flutter:
 
   assets:
     - assets/icons/
-    - assets/fonts/
+    # Roboto untuk PDF laporan (dibaca sebagai aset, bukan font aplikasi)
+    - assets/fonts/Roboto-Regular.ttf
+    - assets/fonts/Roboto-Bold.ttf
+    - assets/fonts/Roboto-LICENSE.txt
+    - assets/fonts/PlusJakartaSans-LICENSE.txt
+
+  fonts:
+    - family: PlusJakartaSans
+      fonts:
+        - asset: assets/fonts/PlusJakartaSans-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/PlusJakartaSans-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/PlusJakartaSans-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/PlusJakartaSans-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/PlusJakartaSans-ExtraBold.ttf
+          weight: 800
 
 flutter_launcher_icons:
   android: true

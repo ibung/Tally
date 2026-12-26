@@ -1,6 +1,9 @@
 import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:tally/core/theme/app_section.dart';
 import 'package:tally/core/theme/app_theme.dart';
 
 class SplashScreen extends StatefulWidget {
@@ -56,19 +59,31 @@ class _SplashScreenState extends State<SplashScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: AppTheme.bg(context),
-      body: Center(
-        child: FadeTransition(
-          opacity: _fadeAnimation,
-          child: ScaleTransition(
-            scale: _scaleAnimation,
-            child: Image.asset(
-              'assets/icons/tallyAppIconForeground.png',
-              width: 80,
-              height: 80,
-              fit: BoxFit.contain,
-              color: AppTheme.isDark(context) ? AppTheme.white : null,
+    final colors = AppSection.home.gradient;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      // Latar splash gelap di kedua tema, jadi ikon sistem selalu terang.
+      value: AppTheme.darkSystemUiStyle.copyWith(systemNavigationBarColor: colors.last),
+      child: Scaffold(
+        body: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: colors,
+            ),
+          ),
+          child: Center(
+            child: FadeTransition(
+              opacity: _fadeAnimation,
+              child: ScaleTransition(
+                scale: _scaleAnimation,
+                child: Image.asset(
+                  'assets/icons/tallyAppIconForeground.png',
+                  width: 220,
+                  height: 220,
+                  color: AppTheme.white,
+                ),
+              ),
             ),
           ),
         ),

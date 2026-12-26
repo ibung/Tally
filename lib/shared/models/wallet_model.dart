@@ -59,8 +59,8 @@ class WalletModel {
       color: map['color'] as String?,
       icon: map['icon'] as String?,
       isArchived: (map['is_archived'] as int?) == 1,
-      createdAt: DateTime.parse(map['created_at'] as String),
-      updatedAt: DateTime.parse(map['updated_at'] as String),
+      createdAt: DateTime.parse(map['created_at'] as String).toLocal(),
+      updatedAt: DateTime.parse(map['updated_at'] as String).toLocal(),
     );
   }
 
@@ -73,8 +73,8 @@ class WalletModel {
       'color': color,
       'icon': icon,
       'is_archived': isArchived ? 1 : 0,
-      'created_at': createdAt.toIso8601String(),
-      'updated_at': updatedAt.toIso8601String(),
+      'created_at': createdAt.toUtc().toIso8601String(),
+      'updated_at': updatedAt.toUtc().toIso8601String(),
     };
   }
 }

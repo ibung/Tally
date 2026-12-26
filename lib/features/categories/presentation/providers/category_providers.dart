@@ -4,29 +4,32 @@ import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/shared/models/category_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
 import 'package:tally/shared/repositories/category_repository.dart';
-import 'package:tally/core/services/drive_sync_service.dart';
+import 'package:tally/shared/providers/ledger.dart';
+import 'package:tally/shared/providers/today_provider.dart';
 import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
 
 final categoryRepositoryProvider = Provider<CategoryRepository>((ref) {
   return CategoryRepository();
 });
 
-class CategoriesNotifier extends AsyncNotifier<List<CategoryModel>> {
+class CategoriesNotifier extends AsyncNotifier<List<CategoryModel>>
+    with LedgerNotifier<List<CategoryModel>> {
   static const _uuid = Uuid();
 
   @override
-  Future<List<CategoryModel>> build() async {
-    return _fetchCategories();
-  }
+  Future<List<CategoryModel>> build() =>
+      ref.read(categoryRepositoryProvider).getAll(includeArchived: true);
 
-  Future<List<CategoryModel>> _fetchCategories({bool includeArchived = true}) async {
-    final repo = ref.read(categoryRepositoryProvider);
-    return repo.getAll(includeArchived: includeArchived);
-  }
-
-  Future<void> refresh() async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _fetchCategories());
+  /// Nama kembar membuat dua baris yang sama di grafik dan daftar pilihan.
+  Future<void> _checkName(String name, CategoryType type, {String? exceptId}) async {
+    final key = name.trim().toLowerCase();
+    final all = await ref.read(categoryRepositoryProvider).getAll(type: type, includeArchived: true);
+    for (final c in all) {
+      if (c.id == exceptId || c.name.trim().toLowerCase() != key) continue;
+      throw LedgerException(c.isArchived
+          ? 'Kategori "${c.name}" sudah ada di arsip. Aktifkan lagi dari tab Kategori.'
+          : 'Kategori "${c.name}" sudah ada.');
+    }
   }
 
   Future<void> createCategory({
@@ -35,7 +38,7 @@ class CategoriesNotifier extends AsyncNotifier<List<CategoryModel>> {
     String? icon,
     String? color,
   }) async {
-    final repo = ref.read(categoryRepositoryProvider);
+    await _checkName(name, type);
     final now = DateTime.now();
     final category = CategoryModel(
       id: _uuid.v4(),
@@ -48,9 +51,8 @@ class CategoriesNotifier extends AsyncNotifier<List<CategoryModel>> {
       updatedAt: now,
     );
 
-    await repo.insert(category);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    await ref.read(categoryRepositoryProvider).insert(category);
+    await commitChange();
   }
 
   Future<void> updateCategory({
@@ -61,8 +63,17 @@ class CategoriesNotifier extends AsyncNotifier<List<CategoryModel>> {
     String? color,
   }) async {
     final repo = ref.read(categoryRepositoryProvider);
-    final current = state.valueOrNull?.firstWhere((c) => c.id == id);
-    if (current == null) return;
+    final current = await repo.getById(id);
+    if (current == null) throw const LedgerException('Kategori ini sudah dihapus di HP lain.');
+    if (name.trim().toLowerCase() != current.name.trim().toLowerCase() || type != current.type) {
+      await _checkName(name, type, exceptId: id);
+    }
+    if (type != current.type) {
+      final used = await ref.read(transactionRepositoryProvider).getAll(categoryId: id, limit: 1);
+      if (used.isNotEmpty) {
+        throw const LedgerException('Jenis kategori yang sudah dipakai transaksi tidak bisa diubah.');
+      }
+    }
 
     final updated = current.copyWith(
       name: name.trim(),
@@ -73,22 +84,17 @@ class CategoriesNotifier extends AsyncNotifier<List<CategoryModel>> {
     );
 
     await repo.update(updated);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    await commitChange();
   }
 
   Future<void> toggleArchive(String id, bool archived) async {
-    final repo = ref.read(categoryRepositoryProvider);
-    await repo.archive(id, archived: archived);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    await ref.read(categoryRepositoryProvider).archive(id, archived: archived);
+    await commitChange();
   }
 
   Future<void> deleteCategory(String id) async {
-    final repo = ref.read(categoryRepositoryProvider);
-    await repo.delete(id);
-    await refresh();
-    DriveSyncService.instance.triggerBackgroundSync();
+    await ref.read(categoryRepositoryProvider).delete(id);
+    await commitChange();
   }
 }
 
@@ -122,14 +128,12 @@ enum CategoryChartPeriod {
   const CategoryChartPeriod(this.label);
 
   /// Rentang tanggal lokal (inklusif) relatif terhadap [now]. Null = tanpa batas.
+  /// "Bulan Ini" berhenti di hari ini, sama dengan di Laporan.
   ({DateTime? start, DateTime? end}) range(DateTime now) {
     final today = DateTime(now.year, now.month, now.day);
     switch (this) {
       case CategoryChartPeriod.thisMonth:
-        return (
-          start: DateTime(now.year, now.month, 1),
-          end: DateTime(now.year, now.month + 1, 0),
-        );
+        return (start: DateTime(now.year, now.month, 1), end: today);
       case CategoryChartPeriod.lastMonth:
         return (
           start: DateTime(now.year, now.month - 1, 1),
@@ -137,7 +141,7 @@ enum CategoryChartPeriod {
         );
       case CategoryChartPeriod.last30Days:
         // 30 hari termasuk hari ini
-        return (start: today.subtract(const Duration(days: 29)), end: today);
+        return (start: DateTime(now.year, now.month, now.day - 29), end: today);
       case CategoryChartPeriod.allTime:
         return (start: null, end: null);
     }
@@ -162,7 +166,7 @@ final categoryChartDataProvider =
   final type = ref.watch(categoryChartTypeProvider);
   final period = ref.watch(categoryChartPeriodProvider);
 
-  final range = period.range(DateTime.now());
+  final range = period.range(ref.watch(todayProvider));
 
   return repo.getCategoryBreakdown(
     type: type,
@@ -180,7 +184,7 @@ final categoryTransactionsProvider = FutureProvider.autoDispose
     .family<List<TransactionModel>, String>((ref, categoryId) async {
   ref.watch(transactionsVersionProvider);
   final type = ref.watch(categoryChartTypeProvider);
-  final range = ref.watch(categoryChartPeriodProvider).range(DateTime.now());
+  final range = ref.watch(categoryChartPeriodProvider).range(ref.watch(todayProvider));
 
   return ref.read(transactionRepositoryProvider).getAll(
         categoryId: categoryId,

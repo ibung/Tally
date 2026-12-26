@@ -23,6 +23,9 @@ class FakeTxRepositoryForWalletTest implements TransactionRepository {
 
 // Fake in-memory repository for unit testing
 class FakeWalletRepository implements WalletRepository {
+  @override
+  Future<int> countOwnTransactions(String id) async => 0;
+
   final List<WalletModel> _wallets = [];
 
   @override
@@ -76,12 +79,6 @@ class FakeWalletRepository implements WalletRepository {
   Future<int> getWalletBalance(String walletId, {String? upToLocalDate}) async {
     final w = await getById(walletId);
     return w?.currentBalance ?? 0;
-  }
-
-  @override
-  Future<int> getTotalBalance() async {
-    final list = await getAll(includeArchived: false);
-    return list.fold<int>(0, (sum, w) => sum + w.currentBalance);
   }
 }
 
@@ -161,13 +158,12 @@ void main() {
             id: walletId,
             name: 'Baru',
             type: 'e-wallet',
-            openingBalance: 75000,
           );
 
       final updated = (await container.read(walletsProvider.future)).first;
       expect(updated.name, 'Baru');
       expect(updated.type, 'e-wallet');
-      expect(updated.openingBalance, 75000);
+      expect(updated.openingBalance, 50000);
     });
 
     test('Updating wallet with increased targetBalance generates Koreksi Saldo income transaction', () async {
