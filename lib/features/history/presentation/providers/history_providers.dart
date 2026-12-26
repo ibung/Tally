@@ -5,6 +5,7 @@ import 'package:tally/features/transactions/presentation/providers/transaction_p
 import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
 import 'package:tally/shared/models/category_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
+import 'package:tally/shared/models/wallet_model.dart';
 
 class HistoryFilterState {
   final String? searchQuery;
@@ -25,22 +26,46 @@ class HistoryFilterState {
     this.categoryName,
   });
 
-  bool get hasActiveFilter =>
-      (searchQuery != null && searchQuery!.trim().isNotEmpty) ||
-      type != null ||
-      walletId != null ||
-      startDate != null ||
-      endDate != null ||
-      categoryId != null;
+  bool get hasSearch => searchQuery != null && searchQuery!.trim().isNotEmpty;
 
-  int get activeFilterCount {
-    int count = 0;
-    if (searchQuery != null && searchQuery!.trim().isNotEmpty) count++;
-    if (type != null) count++;
-    if (walletId != null) count++;
-    if (startDate != null || endDate != null) count++;
-    if (categoryId != null) count++;
-    return count;
+  bool get hasActiveFilter => activeFilterCount > 0;
+
+  int get activeFilterCount => sheetFilterCount + (hasSearch ? 1 : 0);
+
+  /// Filter yang diatur lewat lembar filter. Pencarian terlihat sendiri di kolomnya.
+  int get sheetFilterCount => [
+        type != null,
+        walletId != null,
+        startDate != null || endDate != null,
+        categoryId != null,
+      ].where((active) => active).length;
+
+  /// Rentang tanggal untuk ditampilkan. Null = semua waktu.
+  String? get rangeLabel {
+    final start = startDate == null ? null : DateFormatter.formatDate(startDate!);
+    final end = endDate == null ? null : DateFormatter.formatDate(endDate!);
+    if (start == null && end == null) return null;
+    if (end == null) return 'Mulai $start';
+    if (start == null) return 'Sampai $end';
+    return start == end ? start : '$start - $end';
+  }
+
+  /// Melepas dompet yang sudah dihapus, dan kategori yang sudah dihapus atau bukan milik jenis
+  /// yang dipilih. Tanpa ini Riwayat kosong tanpa sebab yang terlihat. Daftar yang belum
+  /// dimuat (null) tidak dipakai untuk memutuskan apa pun.
+  HistoryFilterState pruned({List<WalletModel>? wallets, List<CategoryModel>? categories}) {
+    final dropWallet =
+        walletId != null && wallets != null && wallets.every((w) => w.id != walletId);
+    final dropCategory = categoryId != null && !_categoryFits(categories);
+    if (!dropWallet && !dropCategory) return this;
+    return copyWith(clearWallet: dropWallet, clearCategory: dropCategory);
+  }
+
+  bool _categoryFits(List<CategoryModel>? categories) {
+    if (type == TransactionType.transfer) return false;
+    if (categoryId == kUncategorizedCategoryId || categories == null) return true;
+    return categories
+        .any((c) => c.id == categoryId && (type == null || c.type.value == type!.value));
   }
 
   HistoryFilterState copyWith({
@@ -73,22 +98,18 @@ class HistoryFilterState {
 }
 
 final historyFilterProvider = StateProvider<HistoryFilterState>((ref) {
-  // Dompet atau kategori bisa hilang saat filter terpasang, termasuk lewat sinkron. Tanpa ini
-  // Riwayat tampak kosong karena menyaring sesuatu yang sudah tidak ada.
+  // Dompet atau kategori bisa hilang saat filter terpasang, termasuk lewat sinkron.
+  void apply(HistoryFilterState next) {
+    if (!identical(next, ref.controller.state)) ref.controller.state = next;
+  }
+
   ref.listen(walletsProvider, (_, wallets) {
-    final filter = ref.controller.state;
-    if (filter.walletId == null || wallets.isLoading || !wallets.hasValue) return;
-    if (wallets.requireValue.every((w) => w.id != filter.walletId)) {
-      ref.controller.state = filter.copyWith(clearWallet: true);
-    }
+    if (wallets.isLoading || !wallets.hasValue) return;
+    apply(ref.controller.state.pruned(wallets: wallets.requireValue));
   });
   ref.listen(categoriesProvider, (_, categories) {
-    final filter = ref.controller.state;
-    final id = filter.categoryId;
-    if (id == null || id == kUncategorizedCategoryId || categories.isLoading || !categories.hasValue) return;
-    if (categories.requireValue.every((c) => c.id != id)) {
-      ref.controller.state = filter.copyWith(clearCategory: true);
-    }
+    if (categories.isLoading || !categories.hasValue) return;
+    apply(ref.controller.state.pruned(categories: categories.requireValue));
   });
   return const HistoryFilterState();
 });
@@ -108,7 +129,7 @@ class HistoryNotifier extends AsyncNotifier<List<TransactionModel>> {
     final endDateStr =
         filter.endDate != null ? DateFormatter.toLocalDate(filter.endDate!) : null;
 
-    return repo.getAll(
+    final transactions = await repo.getAll(
       walletId: filter.walletId,
       type: filter.type?.value,
       startDate: startDateStr,
@@ -116,6 +137,13 @@ class HistoryNotifier extends AsyncNotifier<List<TransactionModel>> {
       searchQuery: filter.searchQuery,
       categoryId: filter.categoryId,
     );
+    // Transfer dan koreksi saldo memang tidak punya kategori, bukan lupa diberi kategori.
+    if (filter.categoryId == kUncategorizedCategoryId) {
+      return transactions
+          .where((t) => t.type != TransactionType.transfer && !t.isCorrection)
+          .toList();
+    }
+    return transactions;
   }
 
   Future<void> refresh() async {
@@ -131,25 +159,73 @@ final historyTransactionsProvider =
   return HistoryNotifier();
 });
 
+/// Isi daftar terakhir. Tidak berubah selama pemuatan ulang, jadi yang diturunkan darinya hanya
+/// dihitung lagi saat datanya benar-benar baru.
+final _loadedTransactionsProvider = Provider<List<TransactionModel>>(
+  (ref) => ref.watch(historyTransactionsProvider.select((v) => v.valueOrNull)) ?? const [],
+);
+
+/// Pengaruh [tx] pada arus kas. Transfer dan koreksi saldo bukan uang masuk atau keluar.
+int _cashFlow(TransactionModel tx) {
+  if (tx.isCorrection) return 0;
+  return switch (tx.type) {
+    TransactionType.income => tx.amount,
+    TransactionType.expense => -tx.amount,
+    TransactionType.transfer => 0,
+  };
+}
+
 /// Ringkasan total transaksi yang sedang tampil pada riwayat
 final historySummaryProvider =
     Provider<({int totalIncome, int totalExpense, int count})>((ref) {
-  final transactions = ref.watch(historyTransactionsProvider).valueOrNull ?? [];
-  int income = 0;
-  int expense = 0;
-
+  final transactions = ref.watch(_loadedTransactionsProvider);
+  var income = 0;
+  var expense = 0;
   for (final tx in transactions) {
-    if (tx.isCorrection) continue;
-    if (tx.type == TransactionType.income) {
-      income += tx.amount;
-    } else if (tx.type == TransactionType.expense) {
-      expense += tx.amount;
+    final flow = _cashFlow(tx);
+    if (flow > 0) {
+      income += flow;
+    } else {
+      expense -= flow;
     }
   }
+  return (totalIncome: income, totalExpense: expense, count: transactions.length);
+});
 
-  return (
-    totalIncome: income,
-    totalExpense: expense,
-    count: transactions.length,
-  );
+/// Satu baris pada daftar Riwayat: judul hari, atau transaksi di dalam kartu harinya.
+sealed class HistoryItem {
+  const HistoryItem();
+}
+
+class HistoryDay extends HistoryItem {
+  final String localDate;
+
+  /// Uang masuk dikurangi uang keluar pada hari itu.
+  final int net;
+
+  const HistoryDay(this.localDate, this.net);
+}
+
+class HistoryEntry extends HistoryItem {
+  final TransactionModel tx;
+  final bool isFirst;
+  final bool isLast;
+
+  const HistoryEntry(this.tx, {required this.isFirst, required this.isLast});
+}
+
+/// Daftar datar judul hari dan transaksi, supaya layar cukup membangun baris yang terlihat
+/// walau satu hari berisi ratusan transaksi.
+final historyItemsProvider = Provider<List<HistoryItem>>((ref) {
+  final days = <String, List<TransactionModel>>{};
+  for (final tx in ref.watch(_loadedTransactionsProvider)) {
+    (days[tx.localDate] ??= []).add(tx);
+  }
+  return [
+    for (final MapEntry(key: date, value: txs) in days.entries) ...[
+      HistoryDay(date, txs.fold(0, (sum, tx) => sum + _cashFlow(tx))),
+      for (final (i, tx) in txs.indexed)
+        HistoryEntry(tx, isFirst: i == 0, isLast: i == txs.length - 1),
+    ],
+  ];
 });
