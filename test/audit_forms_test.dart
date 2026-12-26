@@ -15,6 +15,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tally/app.dart';
 import 'package:tally/core/database/database_helper.dart';
 import 'package:tally/core/theme/app_theme.dart';
+import 'package:tally/core/theme/theme_provider.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/budgets/presentation/budgets_screen.dart';
 import 'package:tally/features/budgets/presentation/providers/budget_providers.dart';
@@ -29,6 +30,7 @@ import 'package:tally/features/wallets/presentation/widgets/wallet_form_sheet.da
 import 'package:tally/shared/models/budget_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
 import 'package:tally/shared/models/wallet_model.dart';
+import 'package:tally/shared/providers/today_provider.dart';
 import 'package:tally/shared/repositories/budget_repository.dart';
 import 'package:tally/shared/repositories/category_repository.dart';
 import 'package:tally/shared/repositories/transaction_repository.dart';
@@ -52,6 +54,15 @@ class SlowWalletRepo extends WalletRepository {
   Future<int> insert(WalletModel wallet) async {
     await Future<void>.delayed(const Duration(milliseconds: 100));
     return super.insert(wallet);
+  }
+}
+
+/// Aplikasi dibuka kemarin: tanggalnya baru benar setelah refresh().
+class _OpenedYesterday extends TodayNotifier {
+  @override
+  DateTime build() {
+    final today = super.build();
+    return DateTime(today.year, today.month, today.day - 1);
   }
 }
 
@@ -508,7 +519,7 @@ void main() {
           txs: [txRow('x', budget: 'Kuota Makan')]);
       final tx = await loadTx(t, 'x');
       await host(t, (c) => TransactionFormSheet.show(c, transaction: tx));
-      await choose(t, 'Kuota Makan (', 'Tanpa Kuota');
+      await choose(t, 'Kuota Makan', 'Tanpa Kuota');
       await tapButton(t, 'Simpan Perubahan');
       expect(find.byType(TransactionFormSheet), findsNothing, reason: 'form menutup seolah berhasil');
       expect((await txById(t, 'x'))['budget_id'], isNull);
@@ -535,7 +546,9 @@ void main() {
       final c = await host(t, (c) => TransactionFormSheet.show(c, transaction: tx));
       await t.tap(find.text('Transfer'));
       await settle(t, 3);
-      // default: BCA -> GoPay (dua dompet pertama menurut abjad)
+      // Saat mengedit tidak ada dompet yang dipilihkan: asalnya tetap Tunai, tujuannya kosong.
+      await choose(t, 'Tunai', 'BCA');
+      await choose(t, 'Pilih dompet tujuan', 'GoPay');
       await tapButton(t, 'Simpan Perubahan');
       final row = await txById(t, 'x');
       expect([row['type'], row['source_wallet_id'], row['destination_wallet_id']], ['transfer', 'BCA', 'GoPay']);
@@ -554,6 +567,7 @@ void main() {
       await host(t, (c) => TransactionFormSheet.show(c, transaction: tx));
       await t.tap(find.text('Transfer'));
       await settle(t, 3);
+      await choose(t, 'Pilih dompet tujuan', 'GoPay');
       await tapButton(t, 'Simpan Perubahan');
       final row = await txById(t, 'x');
       expect({'category': row['category_id'], 'budget': row['budget_id'], 'wallet': row['wallet_id']},
@@ -593,8 +607,8 @@ void main() {
       await db(t, (d) => d.delete('transactions'));
       await t.enterText(field(0), '30000');
       await tapButton(t, 'Simpan Perubahan');
-      expect(find.byType(TransactionFormSheet).evaluate().isNotEmpty || find.byType(SnackBar).evaluate().isNotEmpty, isTrue,
-          reason: 'form menutup tanpa pesan apa pun, padahal tidak ada yang disimpan');
+      expect(find.textContaining('sudah dihapus').hitTestable(), findsOneWidget,
+          reason: 'form harus tetap terbuka dan menjelaskan bahwa tidak ada yang disimpan');
     });
 
     auditTest('BUG T11: mengetuk tab jenis yang sudah aktif tidak boleh menghapus kategori terpilih', (t) async {
@@ -611,9 +625,9 @@ void main() {
       phone(t);
       await seed(t, wallets: {'BCA': 500000, 'GoPay': 0, 'Tunai': 100000});
       await host(t, (c) => TransactionFormSheet.show(c));
-      await choose(t, 'BCA (', 'Tunai (');
+      await choose(t, 'BCA', 'Tunai');
       await settle(t);
-      expect(find.textContaining('Tunai (').hitTestable(), findsOneWidget, reason: 'dompet terpilih = Tunai');
+      expect(find.text('Tunai').hitTestable(), findsOneWidget, reason: 'dompet terpilih = Tunai');
       await reveal(t, find.text('Transfer'));
       await t.tap(find.text('Transfer'));
       await settle(t, 3);
@@ -660,15 +674,15 @@ void main() {
       ]);
       final tx = await loadTx(t, 'x');
       await host(t, (c) => TransactionFormSheet.show(c, transaction: tx));
-      await choose(t, 'BCA (', 'GoPay (');
-      await choose(t, 'GoPay (', 'GoPay ('); // buka-tutup agar stabil
+      await choose(t, 'BCA', 'GoPay');
+      await choose(t, 'GoPay', 'GoPay'); // buka-tutup agar stabil
       // tujuan -> BCA
       final dropdowns = find.byType(DropdownButtonFormField<String>);
       await t.ensureVisible(dropdowns.at(1));
       await t.pump();
       await t.tap(dropdowns.at(1));
       await settle(t, 3);
-      await t.tap(find.textContaining('BCA (').hitTestable().last);
+      await t.tap(find.text('BCA').hitTestable().last);
       await settle(t, 3);
       await tapButton(t, 'Simpan Perubahan');
       expect(await balance(t, 'GoPay'), greaterThanOrEqualTo(0),
@@ -708,8 +722,21 @@ void main() {
       await settle(t);
       await t.enterText(field(0), '900000');
       await tapButton(t, 'Simpan Perubahan');
-      expect(find.byType(SnackBar), findsWidgets);
-      expect(find.byType(SnackBar).hitTestable(), findsWidgets, reason: 'SnackBar ada tapi tertutup sheet');
+      expect(find.byType(TransactionFormSheet), findsOneWidget);
+      // Satu di bawah nominal, satu di atas tombol simpan
+      expect(find.textContaining('Saldo Tunai tidak mencukupi').hitTestable(), findsWidgets);
+      expect((await txById(t, 'x'))['amount'], 20000);
+    });
+
+    auditTest('S7: mengganti catatan tetap bisa walau dompetnya sudah minus', (t) async {
+      phone(t);
+      await seed(t, wallets: {'Tunai': 0}, txs: [txRow('x', amount: 20000, note: 'salah tulis')]);
+      final tx = await loadTx(t, 'x');
+      await host(t, (c) => TransactionFormSheet.show(c, transaction: tx));
+      await reveal(t, find.text('salah tulis'));
+      await t.enterText(find.widgetWithText(TextFormField, 'salah tulis'), 'benar');
+      await tapButton(t, 'Simpan Perubahan');
+      expect((await txById(t, 'x'))['note'], 'benar');
     });
 
     auditTest('OK S6: pesan gagal saat Catat dari Beranda terlihat', (t) async {
@@ -743,6 +770,7 @@ void main() {
       phone(t);
       await seed(t, wallets: {'BCA': 100000, 'Tunai': 100000}, archivedWallets: ['Tunai'], txs: [txRow('x')]);
       expect(await openEdit(t, 'x'), isNull);
+      expect(find.text('Tunai (arsip)'), findsOneWidget);
     });
 
     auditTest('BUG D3: Edit transaksi dengan kuota dinonaktifkan tidak boleh crash', (t) async {
@@ -754,6 +782,7 @@ void main() {
         txRow('x', budget: 'Kuota Makan')
       ]);
       expect(await openEdit(t, 'x'), isNull);
+      expect(find.text('Kuota Makan (nonaktif)'), findsOneWidget);
     });
 
     auditTest('BUG D4: Edit transfer dengan dompet diarsipkan tidak boleh crash', (t) async {
@@ -767,17 +796,10 @@ void main() {
     auditTest('BUG D5: kategori ganti jenis (Pengeluaran -> Pemasukan) lalu Edit transaksinya tidak boleh crash', (t) async {
       phone(t);
       await seed(t, categories: [('Makan', 'expense'), ('Jajan', 'expense')], txs: [txRow('x')]);
-      await host(t, (c) async {
-        final cat = (await CategoryRepository().getById('Makan'))!;
-        if (c.mounted) CategoryFormSheet.show(c, category: cat);
-      });
-      await t.tap(find.text('Pemasukan'));
-      await t.pump();
-      await tapButton(t, 'Simpan Perubahan');
-      final cat = await db(t, (d) => d.query('categories', where: "id='Makan'"));
-      expect(cat.single['type'], 'income');
-      await t.pumpWidget(const SizedBox());
+      // Aplikasi kini menolak perubahan ini, tetapi data dari versi lama / HP lain bisa memilikinya.
+      await db(t, (d) => d.update('categories', {'type': 'income'}, where: "id='Makan'"));
       expect(await openEdit(t, 'x'), isNull);
+      expect(find.text('Makan'), findsOneWidget, reason: 'kategorinya tetap terpilih');
     });
 
     auditTest('BUG D6: kuota dihapus, lalu Edit transaksi dari Beranda tidak boleh crash / gagal simpan', (t) async {
@@ -831,27 +853,21 @@ void main() {
       expect((await txById(t, 'x'))['amount'], 30000, reason: 'pesan: $msgs');
     });
 
-    auditTest('BUG D8: dompet diarsipkan dari tab lain saat form masih terbuka tidak boleh crash', (t) async {
+    auditTest('BUG D8: dompet terpilih diarsipkan lalu dihapus (sinkron) saat form terbuka tidak boleh crash', (t) async {
       phone(t, size: const Size(400, 900));
-      await seed(t, wallets: {'BCA': 100000, 'Tunai': 100000});
-      await launchApp(t);
-      await t.tap(find.text('Catat'));
-      await settle(t);
-      expect(find.byType(TransactionFormSheet), findsOneWidget);
-      // Bilah tab tidak tertutup sheet, jadi bisa diketuk
-      expect(find.text('Dompet').hitTestable(), findsWidgets);
-      await t.tap(find.text('Dompet').hitTestable().last);
-      await settle(t);
-      await t.tap(find.text('BCA').hitTestable().first);
-      await settle(t, 3);
+      await seed(t, wallets: {'BCA': 100000, 'GoPay': 0, 'Tunai': 100000});
+      final c = await host(t, (c) => TransactionFormSheet.show(c));
+      await choose(t, 'BCA', 'Tunai');
       final errs = await collectErrors(t, () async {
-        await t.tap(find.text('Arsipkan Dompet'));
+        await real(t, () => c.read(walletsProvider.notifier).toggleArchive('Tunai', true));
         await settle(t);
-        await t.tap(find.text('Beranda').hitTestable());
+        expect(find.text('Tunai (arsip)').hitTestable(), findsOneWidget);
+        await real(t, () => c.read(walletsProvider.notifier).deleteWallet('Tunai'));
         await settle(t);
       });
-      final ex = t.takeException();
-      expect(ex == null && errs.isEmpty, isTrue, reason: 'ex=$ex errs=$errs');
+      expect(t.takeException(), isNull);
+      expect(errs, isEmpty);
+      expect(find.text('Pilih dompet').hitTestable(), findsOneWidget, reason: 'pilihan menjadi kosong, bukan dompet lain');
     });
 
     auditTest('BUG D10: kategori dihapus, lalu Edit transaksi dari Beranda tidak boleh crash', (t) async {
@@ -897,11 +913,7 @@ void main() {
     auditTest('BUG C2: aplikasi masih di memori sejak kemarin, transaksi baru harus tercatat hari ini', (t) async {
       phone(t);
       await seed(t);
-      final yesterday = DateTime.now().subtract(const Duration(days: 1));
-      await launchApp(t, overrides: [
-        selectedTransactionDateProvider.overrideWith((ref) => yesterday),
-        selectedDateForBudgetsProvider.overrideWith((ref) => yesterday),
-      ]);
+      await launchApp(t, overrides: [todayProvider.overrideWith(_OpenedYesterday.new)]);
       // HP dibuka lagi esok harinya
       for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused,
           AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
@@ -927,19 +939,36 @@ void main() {
     auditTest('BUG C3: pilih tanggal lalu batal di pemilih jam tidak boleh membuang tanggalnya', (t) async {
       phone(t);
       await seed(t);
-      await host(t, (c) => TransactionFormSheet.show(c, date: DateTime(2026, 12, 25, 10, 30)));
-      await t.ensureVisible(find.text('25 Des 2026, 10:30'));
-      await t.pump();
-      await t.tap(find.text('25 Des 2026, 10:30'));
+      await host(t, (c) => TransactionFormSheet.show(c, date: DateTime(2026, 12, 25)));
+      await reveal(t, find.text('25 Des 2026'));
+      await t.tap(find.text('25 Des 2026'));
       await settle(t, 3);
       await t.tap(find.text('10'));
       await t.pump();
       await t.tap(find.text('OK'));
       await settle(t, 3);
+      // Tanggal dan jam kini dua tombol terpisah
+      await reveal(t, find.byIcon(Icons.schedule_rounded));
+      await t.tap(find.byIcon(Icons.schedule_rounded));
+      await settle(t, 3);
       expect(find.byType(TimePickerDialog), findsOneWidget);
       await t.tap(find.text('Cancel'));
       await settle(t, 3);
-      expect(find.textContaining('10 Des 2026'), findsOneWidget);
+      expect(find.text('10 Des 2026'), findsOneWidget);
+    });
+
+    auditTest('C6: tanggal di luar 2020-2035 tetap bisa dibuka di pemilih tanggal', (t) async {
+      phone(t);
+      await seed(t);
+      for (final (year, limit) in [(2019, 'January 2020'), (2036, 'December 2035')]) {
+        await host(t, (c) => TransactionFormSheet.show(c, date: DateTime(year, 6, 15)));
+        await reveal(t, find.text('15 Jun $year'));
+        await t.tap(find.text('15 Jun $year'));
+        await settle(t, 3);
+        expect(t.takeException(), isNull);
+        expect(find.text(limit), findsOneWidget);
+        await t.pumpWidget(const SizedBox());
+      }
     });
 
     auditTest('BUG C4: pemilih tanggal harus berbahasa Indonesia', (t) async {
@@ -1062,7 +1091,7 @@ void main() {
       // hari ini habis; mencatat untuk kemarin yang masih utuh 25.000
       await host(t, (c) => TransactionFormSheet.show(c, date: DateTime.now().subtract(const Duration(days: 1))));
       await t.enterText(field(0), '10000');
-      await choose(t, 'Tanpa Kuota', 'Kuota Makan (');
+      await choose(t, 'Tanpa Kuota', 'Kuota Makan');
       expect(find.textContaining('Nominal ini melebihi sisa kuota'), findsNothing);
     });
 
@@ -1201,20 +1230,23 @@ void main() {
       expect((await allTx(t)).single['category_id'], 'Makan');
     });
 
-    auditTest('BUG G4: tombol "Buat" di SnackBar setelah form ditutup tidak boleh error', (t) async {
+    auditTest('BUG G4: belum ada kategori: pesan di dalam form, tombol "Buat" aman, tidak ada sisa pesan setelah ditutup', (t) async {
       phone(t);
       await seed(t, categories: [('Gaji', 'income')]);
       await host(t, (c) => TransactionFormSheet.show(c));
       await t.enterText(field(0), '5000');
       await tapButton(t, 'Catat Transaksi');
-      expect(find.widgetWithText(SnackBarAction, 'Buat'), findsOneWidget);
-      await t.binding.handlePopRoute();
-      await settle(t);
-      expect(find.byType(TransactionFormSheet), findsNothing);
+      expect(find.text('Kategori wajib dipilih').hitTestable(), findsOneWidget);
       final errs = await collectErrors(t, () async {
-        await t.tap(find.widgetWithText(SnackBarAction, 'Buat'));
+        await tapButton(t, 'Buat');
+        expect(find.byType(CategoryFormSheet), findsOneWidget);
+        await t.binding.handlePopRoute();
+        await settle(t);
+        await t.binding.handlePopRoute();
         await settle(t);
       });
+      expect(find.byType(TransactionFormSheet), findsNothing);
+      expect(find.byType(SnackBar), findsNothing);
       final ex = t.takeException();
       expect(ex == null && errs.isEmpty, isTrue, reason: 'ex=$ex errs=$errs');
     });
@@ -1413,7 +1445,7 @@ void main() {
       expect(exits, isEmpty, reason: 'aplikasi tertutup ${exits.length}x');
     });
 
-    auditTest('OK V4: AppBar tetap bisa diketuk saat form terbuka: ganti tema tidak menghilangkan isian', (t) async {
+    auditTest('OK V4: tema berganti saat form terbuka tidak menghilangkan isian', (t) async {
       phone(t);
       await seed(t);
       await launchApp(t);
@@ -1421,7 +1453,9 @@ void main() {
       await settle(t);
       await t.enterText(field(0), '15000');
       await settle(t, 2);
-      await t.tap(find.byTooltip('Beralih ke Mode Gelap'));
+      ProviderScope.containerOf(t.element(find.byType(TransactionFormSheet)))
+          .read(themeModeProvider.notifier)
+          .toggle();
       await settle(t);
       expect(t.takeException(), isNull);
       expect(find.byType(TransactionFormSheet), findsOneWidget);

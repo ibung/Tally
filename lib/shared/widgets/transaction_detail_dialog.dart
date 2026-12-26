@@ -1,336 +1,278 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tally/core/theme/app_theme.dart';
+import 'package:tally/core/theme/visuals.dart';
 import 'package:tally/core/utils/formatters.dart';
+import 'package:tally/features/categories/presentation/helpers/category_icon_helper.dart';
 import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
 import 'package:tally/features/transactions/presentation/widgets/transaction_form_sheet.dart';
+import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
 import 'package:tally/shared/models/transaction_model.dart';
+import 'package:tally/shared/providers/visual_providers.dart';
+import 'package:tally/shared/widgets/transaction_row.dart';
+import 'package:tally/shared/widgets/ui.dart';
 
-/// Shows a premium center-screen detail dialog for a transaction.
-/// Replaces the previous bottom-sheet pattern.
+/// Dialog detail transaksi dengan tombol Hapus dan Edit. [icon] tidak dipakai lagi: ikon dan
+/// warnanya dari [transactionVisual].
 Future<void> showTransactionDetailDialog(
   BuildContext context,
-  TransactionModel tx,
-  IconData icon,
-) {
-  return showGeneralDialog(
+  TransactionModel tx, [
+  IconData? icon,
+]) async {
+  final edit = await showDialog<bool>(
     context: context,
-    barrierDismissible: true,
-    barrierLabel: 'Detail Transaksi',
-    barrierColor: Colors.black54,
-    transitionDuration: const Duration(milliseconds: 220),
-    pageBuilder: (ctx, anim1, anim2) {
-      return _TransactionDetailDialog(tx: tx, icon: icon);
-    },
-    transitionBuilder: (ctx, anim1, anim2, child) {
-      final curved = CurvedAnimation(parent: anim1, curve: Curves.easeOutCubic);
-      return FadeTransition(
-        opacity: anim1,
-        child: ScaleTransition(
-          scale: Tween<double>(begin: 0.90, end: 1.0).animate(curved),
-          child: child,
-        ),
-      );
-    },
+    builder: (_) => _TransactionDetailDialog(tx: tx),
   );
+  // Form dibuka dari layar pemanggil, bukan dari dialog yang sedang ditutup.
+  if (edit == true && context.mounted) {
+    await TransactionFormSheet.show(context, transaction: tx);
+  }
 }
 
 class _TransactionDetailDialog extends ConsumerWidget {
   final TransactionModel tx;
-  final IconData icon;
 
-  const _TransactionDetailDialog({required this.tx, required this.icon});
+  const _TransactionDetailDialog({required this.tx});
 
-  String _amountText() {
-    return switch (tx.type) {
-      TransactionType.income => '+${CurrencyFormatter.format(tx.amount)}',
-      TransactionType.expense => '-${CurrencyFormatter.format(tx.amount)}',
-      _ => CurrencyFormatter.format(tx.amount),
-    };
+  Future<void> _delete(BuildContext context, WidgetRef ref) async {
+    final confirmed = await confirmDialog(
+      context,
+      title: 'Hapus transaksi?',
+      message: '${transactionTitle(tx)} sebesar ${CurrencyFormatter.format(tx.amount)} akan dihapus '
+          'dan saldo dompet dihitung ulang. Tindakan ini tidak bisa dibatalkan.',
+      confirmLabel: 'Hapus',
+    );
+    if (!confirmed || !context.mounted) return;
+
+    final notifier = ref.read(transactionsProvider.notifier);
+    final messenger = ScaffoldMessenger.of(context);
+    Navigator.pop(context);
+    try {
+      await notifier.deleteTransaction(tx.id);
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('Gagal menghapus. Coba lagi.')));
+    }
   }
 
-  bool get _isCorrection => tx.isCorrection;
-
-  void _confirmDelete(BuildContext dialogContext, WidgetRef ref) {
-    showDialog(
-      context: dialogContext,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.cardBg(dialogContext),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text(
-          'Hapus Transaksi?',
-          style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textPrimary(dialogContext)),
-        ),
-        content: Text(
-          'Yakin ingin menghapus transaksi sebesar ${CurrencyFormatter.format(tx.amount)}?',
-          style: TextStyle(color: AppTheme.textSecondary(dialogContext)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: Text('Batal', style: TextStyle(color: AppTheme.textSecondary(dialogContext))),
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Dialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+        clipBehavior: Clip.antiAlias,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 440),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _Header(tx: tx),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(20, 10, 20, 6),
+                  child: _Details(tx: tx),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 20),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(foregroundColor: AppTheme.error(context)),
+                        icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                        label: const Text('Hapus'),
+                        onPressed: () => _delete(context, ref),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: ElevatedButton.icon(
+                        icon: const Icon(Icons.edit_rounded, size: 18),
+                        label: const Text('Edit'),
+                        onPressed: () => Navigator.pop(context, true),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.error(dialogContext),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-              elevation: 0,
+        ),
+      );
+}
+
+/// Pita berwarna kategori: ikon, judul, jenis, dan nominal besar.
+class _Header extends ConsumerWidget {
+  final TransactionModel tx;
+
+  const _Header({required this.tx});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final visual = transactionVisual(context, tx, ref.watch(categorySwatchesProvider));
+    final amountColor = transactionAmountColor(context, tx);
+    final strength = AppTheme.isDark(context) ? 0.34 : 0.22;
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 18, 10, 18),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            visual.color.withValues(alpha: strength),
+            visual.color.withValues(alpha: strength * 0.35),
+          ],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              IconTile(icon: visual.icon, color: visual.color, size: 50, filled: true),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      transactionTitle(tx),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 16,
+                        height: 1.25,
+                        fontWeight: FontWeight.w800,
+                        color: AppTheme.textPrimary(context),
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    TagChip(tx.type.label, color: amountColor),
+                  ],
+                ),
+              ),
+              IconButton(
+                tooltip: 'Tutup',
+                onPressed: () => Navigator.pop(context),
+                icon: Icon(Icons.close_rounded, color: AppTheme.textSecondary(context)),
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Padding(
+            padding: const EdgeInsets.only(right: 10),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                signedAmount(tx, CurrencyFormatter.format(tx.amount)),
+                style: AppTheme.amount(34, amountColor, weight: FontWeight.w800),
+              ),
             ),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              if (dialogContext.mounted) {
-                Navigator.pop(dialogContext);
-              }
-              await ref.read(transactionsProvider.notifier).deleteTransaction(tx.id);
-            },
-            child: const Text('Hapus'),
           ),
         ],
       ),
     );
   }
+}
+
+class _Details extends ConsumerWidget {
+  final TransactionModel tx;
+
+  const _Details({required this.tx});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final isDark = AppTheme.isDark(context);
+    final wallets = ref.watch(walletsProvider).valueOrNull ?? const [];
+    final walletColors = ref.watch(walletSwatchesProvider);
+    final soft = AppTheme.textSecondary(context);
 
-    return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 24),
-        child: Material(
-          color: Colors.transparent,
-          child: Container(
-            decoration: BoxDecoration(
-              color: AppTheme.cardBg(context),
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: AppTheme.border(context)),
-              boxShadow: [
-                BoxShadow(
-                  color: isDark ? const Color(0x33000000) : const Color(0x1A000000),
-                  blurRadius: 32,
-                  offset: const Offset(0, 12),
-                ),
-              ],
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // ── Header band ──────────────────────────────────────
-                Container(
-                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
-                  decoration: BoxDecoration(
-                    color: isDark ? const Color(0xFF1F1F1F) : AppTheme.black,
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-                  ),
-                  child: Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(icon, size: 22, color: AppTheme.white),
-                      ),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              _isCorrection ? 'Koreksi Saldo' : tx.type.label,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Colors.white.withValues(alpha: 0.6),
-                                fontWeight: FontWeight.w500,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              _amountText(),
-                              style: const TextStyle(
-                                fontSize: 24,
-                                fontWeight: FontWeight.w800,
-                                color: AppTheme.white,
-                                letterSpacing: -0.5,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      // Close button
-                      InkWell(
-                        onTap: () => Navigator.pop(context),
-                        borderRadius: BorderRadius.circular(20),
-                        child: Container(
-                          padding: const EdgeInsets.all(6),
-                          decoration: BoxDecoration(
-                            color: Colors.white.withValues(alpha: 0.12),
-                            shape: BoxShape.circle,
-                          ),
-                          child: const Icon(Icons.close_rounded,
-                              size: 18, color: AppTheme.white),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+    _DetailRow wallet(String label, String? id, String? name) => _DetailRow(
+          icon: Visuals.walletIcon(wallets.where((w) => w.id == id).firstOrNull?.type ?? 'other'),
+          color: walletColors.colorOf(context, id),
+          label: label,
+          value: name ?? 'Dompet terhapus',
+        );
 
-                // ── Detail rows ───────────────────────────────────────
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                  child: Column(
-                    children: [
-                      _DetailRow(
-                        icon: Icons.calendar_today_outlined,
-                        label: 'Waktu Transaksi',
-                        value: DateFormatter.formatDateTime(tx.occurredAt),
-                      ),
-                      if (tx.isEdited)
-                        _DetailRow(
-                          icon: Icons.history_rounded,
-                          label: 'Riwayat Edit',
-                          value: 'Diedit pada ${DateFormatter.formatDateTime(tx.updatedAt)}',
-                        ),
-                      if (tx.type == TransactionType.transfer) ...[
-                        _DetailRow(
-                          icon: Icons.account_balance_wallet_outlined,
-                          label: 'Dompet Asal',
-                          value: tx.sourceWalletName ?? '-',
-                        ),
-                        _DetailRow(
-                          icon: Icons.account_balance_wallet_rounded,
-                          label: 'Dompet Tujuan',
-                          value: tx.destinationWalletName ?? '-',
-                        ),
-                      ] else ...[
-                        _DetailRow(
-                          icon: Icons.account_balance_wallet_outlined,
-                          label: 'Dompet',
-                          value: tx.walletName ?? '-',
-                        ),
-                      ],
-                      if (tx.categoryName != null)
-                        _DetailRow(
-                          icon: Icons.category_outlined,
-                          label: 'Kategori',
-                          value: tx.categoryName!,
-                        ),
-                      if (tx.budgetName != null)
-                        _DetailRow(
-                          icon: Icons.pie_chart_outline_rounded,
-                          label: 'Kuota',
-                          value: tx.budgetName!,
-                        ),
-                      if (tx.note != null && tx.note!.isNotEmpty)
-                        _DetailRow(
-                          icon: Icons.notes_rounded,
-                          label: 'Catatan',
-                          value: tx.note!,
-                        ),
-                    ],
-                  ),
-                ),
-
-                // ── Action buttons ────────────────────────────────────
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: AppTheme.textPrimary(context),
-                            side: BorderSide(color: AppTheme.border(context)),
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          icon: const Icon(Icons.delete_outline, size: 17),
-                          label: const Text('Hapus'),
-                          onPressed: () {
-                            _confirmDelete(context, ref);
-                          },
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppTheme.primaryButtonBg(context),
-                            foregroundColor: AppTheme.primaryButtonText(context),
-                            padding: const EdgeInsets.symmetric(vertical: 13),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            elevation: 0,
-                          ),
-                          icon: const Icon(Icons.edit_outlined, size: 17),
-                          label: const Text('Edit'),
-                          onPressed: () {
-                            Navigator.pop(context);
-                            TransactionFormSheet.show(context, transaction: tx);
-                          },
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+    return Column(
+      children: [
+        _DetailRow(
+          icon: Icons.calendar_today_rounded,
+          color: soft,
+          label: 'Waktu Transaksi',
+          value: '${DateFormatter.formatFullDay(tx.occurredAt)}, ${DateFormatter.formatTime(tx.occurredAt)}',
         ),
-      ),
+        if (tx.type == TransactionType.transfer) ...[
+          wallet('Dompet Asal', tx.sourceWalletId, tx.sourceWalletName),
+          wallet('Dompet Tujuan', tx.destinationWalletId, tx.destinationWalletName),
+        ] else
+          wallet('Dompet', tx.walletId, tx.walletName),
+        if (tx.categoryName != null)
+          _DetailRow(
+            icon: CategoryIconHelper.getIcon(tx.categoryIcon),
+            color: ref.watch(categorySwatchesProvider).colorOf(context, tx.categoryId),
+            label: 'Kategori',
+            value: tx.categoryName!,
+          ),
+        if (tx.budgetName != null)
+          _DetailRow(
+            icon: Visuals.budget(tx.budgetName!).icon,
+            color: ref.watch(budgetSwatchesProvider).colorOf(context, tx.budgetId),
+            label: 'Kuota',
+            value: tx.budgetName!,
+          ),
+        if (!tx.isCorrection && tx.note != null && tx.note!.isNotEmpty)
+          _DetailRow(icon: Icons.notes_rounded, color: soft, label: 'Catatan', value: tx.note!),
+        if (tx.isEdited)
+          _DetailRow(
+            icon: Icons.history_rounded,
+            color: soft,
+            label: 'Terakhir diedit',
+            value: DateFormatter.formatDateTime(tx.updatedAt),
+          ),
+      ],
     );
   }
 }
 
 class _DetailRow extends StatelessWidget {
   final IconData icon;
+  final Color color;
   final String label;
   final String value;
 
   const _DetailRow({
     required this.icon,
+    required this.color,
     required this.label,
     required this.value,
   });
 
   @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 7),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, size: 15, color: AppTheme.textSecondary(context)),
-          const SizedBox(width: 10),
-          SizedBox(
-            width: 105,
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                color: AppTheme.textSecondary(context),
-                fontWeight: FontWeight.w500,
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 7),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            IconTile(icon: icon, color: color, size: 38),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context))),
+                  const SizedBox(height: 1),
+                  Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 14.5,
+                      height: 1.35,
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.textPrimary(context),
+                    ),
+                  ),
+                ],
               ),
             ),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-                color: AppTheme.textPrimary(context),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+          ],
+        ),
+      );
 }
