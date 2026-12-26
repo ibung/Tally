@@ -458,9 +458,10 @@ void main() {
       FakeReminderService fake, {
       double textScale = 1,
       bool dark = false,
+      Size size = const Size(360, 800),
     }) async {
       service = fake;
-      tester.view.physicalSize = const Size(360, 800);
+      tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(ProviderScope(
@@ -627,6 +628,29 @@ void main() {
             textScale: 1.3, dark: dark);
         await tapVisible(tester, mainSwitch());
         expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('layar kecil dan teks besar: tiga jam tetap muat dan bisa dipakai', (tester) async {
+      for (final scale in [1.0, 1.5, 2.0]) {
+        SharedPreferences.setMockInitialValues({
+          'reminder_times': ['08:00', '12:00', '19:30'],
+        });
+        await openSheet(tester, FakeReminderService(xiaomi: true),
+            textScale: scale, size: const Size(360, 640));
+        await tapVisible(tester, mainSwitch());
+        expect(isOn(tester), isTrue);
+        await tapVisible(tester, find.text('Tes notifikasi'));
+        expect(service.testsShown, 1);
+        for (final time in ['08:00', '12:00', '19:30']) {
+          await tester.ensureVisible(find.text(time));
+          await tester.pumpAndSettle();
+          expect(find.text(time).hitTestable(), findsOneWidget, reason: '$time di skala $scale');
+        }
+        await tapVisible(tester, find.byTooltip('Hapus jam 12:00'));
+        expect(find.text('12:00'), findsNothing);
+        expect(tester.takeException(), isNull, reason: 'skala $scale');
         await tester.pumpWidget(const SizedBox());
       }
     });

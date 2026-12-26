@@ -4,8 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:tally/core/theme/app_theme.dart';
 import 'package:tally/core/utils/formatters.dart';
+import 'package:tally/features/reports/presentation/widgets/report_section.dart';
 import 'package:tally/shared/models/report_model.dart';
-import 'package:tally/shared/widgets/ui.dart';
 
 /// Pengeluaran per hari atau per bulan, dengan yang tertinggi ditonjolkan.
 class ReportTrendCard extends StatelessWidget {
@@ -36,66 +36,60 @@ class ReportTrendCard extends StatelessWidget {
     final labelEvery = (points.length / 5).ceil();
     final rest = points.length % labelEvery;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionHeader(data.trendIsMonthly ? 'Pengeluaran per bulan' : 'Pengeluaran per hari'),
-        const SizedBox(height: 12),
-        AppCard(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                summary,
-                style: TextStyle(
-                  fontSize: 13,
-                  height: 1.4,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textSecondary(context),
-                ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                height: 120,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    for (final point in points)
-                      Expanded(
-                        child: _Bar(
-                          fraction: point.total / peak.total,
-                          color: identical(point, peak) ? accent : accent.withValues(alpha: 0.35),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const Divider(),
-              const SizedBox(height: 6),
-              ExcludeSemantics(
-                child: Row(
-                  children: [
-                    // Total flex sama dengan jumlah batang, jadi label tepat di bawah batangnya.
-                    for (var i = 0; i + labelEvery <= points.length; i += labelEvery)
-                      Expanded(
-                        flex: labelEvery,
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            _label(points[i].date),
-                            style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context)),
-                          ),
-                        ),
-                      ),
-                    if (rest > 0) Spacer(flex: rest),
-                  ],
-                ),
-              ),
-            ],
+    return ReportSection(
+      title: data.trendIsMonthly ? 'Pengeluaran per bulan' : 'Pengeluaran per hari',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            summary,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.4,
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textSecondary(context),
+            ),
           ),
-        ),
-      ],
+          const SizedBox(height: 16),
+          SizedBox(
+            height: 120,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final point in points)
+                  Expanded(
+                    child: _Bar(
+                      fraction: point.total / peak.total,
+                      color: identical(point, peak) ? accent : accent.withValues(alpha: 0.35),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const Divider(),
+          const SizedBox(height: 6),
+          ExcludeSemantics(
+            child: Row(
+              children: [
+                // Total flex sama dengan jumlah batang, jadi label tepat di bawah batangnya.
+                for (var i = 0; i + labelEvery <= points.length; i += labelEvery)
+                  Expanded(
+                    flex: labelEvery,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        _label(points[i].date),
+                        style: TextStyle(fontSize: 11, color: AppTheme.textSecondary(context)),
+                      ),
+                    ),
+                  ),
+                if (rest > 0) Spacer(flex: rest),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

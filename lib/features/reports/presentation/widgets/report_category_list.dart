@@ -6,6 +6,7 @@ import 'package:tally/core/theme/app_theme.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/core/utils/percent.dart';
 import 'package:tally/features/categories/presentation/helpers/category_icon_helper.dart';
+import 'package:tally/features/reports/presentation/widgets/report_section.dart';
 import 'package:tally/shared/models/report_model.dart';
 import 'package:tally/shared/providers/visual_providers.dart';
 import 'package:tally/shared/widgets/ui.dart';
@@ -22,26 +23,20 @@ class ReportCategoryList extends ConsumerWidget {
     final swatches = ref.watch(categorySwatchesProvider);
     final percents = percentLabels([for (final line in lines) line.total]);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        SectionHeader(title),
-        const SizedBox(height: 12),
-        AppCard(
-          padding: const EdgeInsets.all(6),
-          child: Column(
-            children: [
-              for (final (i, line) in lines.indexed)
-                _CategoryRow(
-                  line: line,
-                  percent: percents[i],
-                  // Baris laporan tidak membawa id, tapi semua transaksi di dalamnya sekategori.
-                  color: swatches.colorOf(context, line.transactions.first.categoryId),
-                ),
-            ],
-          ),
-        ),
-      ],
+    return ReportSection(
+      title: title,
+      padding: const EdgeInsets.all(6),
+      child: Column(
+        children: [
+          for (final (i, line) in lines.indexed)
+            _CategoryRow(
+              line: line,
+              percent: percents[i],
+              // Baris laporan tidak membawa id, tapi semua transaksi di dalamnya sekategori.
+              color: swatches.colorOf(context, line.transactions.first.categoryId),
+            ),
+        ],
+      ),
     );
   }
 }

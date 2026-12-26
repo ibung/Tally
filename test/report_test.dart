@@ -1,16 +1,25 @@
+import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:tally/core/services/report_pdf_service.dart';
+import 'package:tally/core/theme/app_theme.dart';
+import 'package:tally/core/utils/amount_change.dart';
+import 'package:tally/core/utils/percent.dart';
+import 'package:tally/features/reports/presentation/providers/report_providers.dart';
+import 'package:tally/features/reports/presentation/report_preview_screen.dart';
 import 'package:tally/features/reports/presentation/reports_screen.dart';
 import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
 import 'package:tally/shared/models/report_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
+import 'package:tally/shared/providers/today_provider.dart';
+import 'package:tally/shared/providers/visual_providers.dart';
 import 'package:tally/shared/repositories/transaction_repository.dart';
+import 'package:tally/shared/widgets/ui.dart';
 
 int _seq = 0;
 
@@ -84,6 +93,11 @@ class _FakeTransactionRepository implements TransactionRepository {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _FixedToday extends TodayNotifier {
+  @override
+  DateTime build() => DateTime(2026, 11, 10);
 }
 
 void main() {
@@ -244,6 +258,40 @@ void main() {
     });
   });
 
+  group('AmountChange', () {
+    test('naik, turun, tetap, dan baru', () {
+      expect(AmountChange.between(1125, 1000).sentence, 'Naik 12,5%');
+      expect(AmountChange.between(875, 1000).sentence, 'Turun 12,5%');
+      expect(AmountChange.between(1000, 1000).sentence, 'Tetap');
+      expect(AmountChange.between(0, 1000).sentence, 'Turun 100,0%');
+      expect(AmountChange.between(1000, 0).sentence, 'Baru');
+    });
+
+    test('perubahan sangat kecil dan sangat besar tetap terbaca', () {
+      expect(AmountChange.between(1000001, 1000000).sentence, 'Naik <0,1%');
+      expect(AmountChange.between(999999999999, 1).sentence, 'Naik >999%');
+    });
+
+    test('tanpa transaksi di periode sebelumnya tidak ada perbandingan', () {
+      ReportData data(List<TransactionModel> previous) => ReportData.compute(
+            period: ReportPeriod(start: DateTime(2026, 11, 1), end: DateTime(2026, 11, 10)),
+            transactions: [_tx(TransactionType.expense, 5000, DateTime(2026, 11, 2))],
+            previousTransactions: previous,
+            generatedAt: DateTime(2026, 11, 10),
+          );
+      final empty = data(const []);
+      expect(empty.hasPrevious, isFalse);
+      expect(empty.changeOf(empty.totalExpense, empty.previousExpense).sentence, '-');
+
+      final incomeOnly = data([_tx(TransactionType.income, 9000, DateTime(2026, 10, 2))]);
+      expect(incomeOnly.hasPrevious, isTrue);
+      expect(
+        incomeOnly.changeOf(incomeOnly.totalExpense, incomeOnly.previousExpense).sentence,
+        'Baru',
+      );
+    });
+  });
+
   group('ReportPdfService', () {
     final period = ReportPeriod(
       start: DateTime(2026, 11, 1),
@@ -313,6 +361,26 @@ void main() {
       }
     });
 
+    test('nominal terbesar, nama panjang, dan rincian pemasukan tidak menggagalkan PDF', () async {
+      final long = 'Nama yang sangat panjang sekali ' * 6;
+      final data = ReportData.compute(
+        period: period,
+        transactions: [
+          for (final type in [TransactionType.income, TransactionType.expense])
+            for (var i = 0; i < 45; i++)
+              _tx(type, 999999999999, DateTime(2026, 11, 1 + i % 30),
+                  categoryId: 'c${i % 3}',
+                  categoryName: '$long ${i % 3}',
+                  walletId: 'w${i % 3}',
+                  walletName: '$long ${i % 3}',
+                  note: long),
+        ],
+        previousTransactions: [_tx(TransactionType.expense, 1, DateTime(2026, 10, 2))],
+        generatedAt: DateTime(2026, 11, 30),
+      );
+      expectPdf(await _pdf(data));
+    });
+
     test('ribuan transaksi melewati batas 20 halaman tanpa exception',
         () async {
       final data = ReportData.compute(
@@ -341,29 +409,49 @@ void main() {
   group('ReportsScreen', () {
     Future<_FakeTransactionRepository> pump(
       WidgetTester tester,
-      List<TransactionModel> transactions,
-    ) async {
+      List<TransactionModel> transactions, {
+      ReportPdfBuilder? pdfBuilder,
+      double textScale = 1,
+      bool dark = false,
+    }) async {
       final repo = _FakeTransactionRepository(transactions);
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [transactionRepositoryProvider.overrideWithValue(repo)],
-          child: const MaterialApp(home: ReportsScreen()),
+          overrides: [
+            transactionRepositoryProvider.overrideWithValue(repo),
+            categorySwatchesProvider.overrideWithValue(const {}),
+            todayProvider.overrideWith(_FixedToday.new),
+            if (pdfBuilder != null) reportPdfBuilderProvider.overrideWithValue(pdfBuilder),
+          ],
+          child: MaterialApp(
+            theme: dark ? AppTheme.darkTheme : AppTheme.lightTheme,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(textScaler: TextScaler.linear(textScale)),
+              child: child!,
+            ),
+            home: const ReportsScreen(),
+          ),
         ),
       );
       await tester.pumpAndSettle();
       return repo;
     }
 
-    FilledButton pdfButton(WidgetTester tester) => tester.widget<FilledButton>(
-          find.byWidgetPredicate((w) => w is FilledButton),
+    ElevatedButton pdfButton(WidgetTester tester) => tester.widget<ElevatedButton>(
+          find.byWidgetPredicate((w) => w is ElevatedButton),
         );
+
+    void useSize(WidgetTester tester, Size size) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
 
     testWidgets('mengambil semua transaksi tanpa batas 100 baris',
         (tester) async {
-      final now = DateTime.now();
       final repo = await pump(tester, [
         for (var i = 0; i < 150; i++)
-          _tx(TransactionType.expense, 1000, DateTime(now.year, now.month, 1),
+          _tx(TransactionType.expense, 1000, DateTime(2026, 11, 1),
               categoryId: 'food', categoryName: 'Makan'),
       ]);
       expect(repo.limits, isNotEmpty);
@@ -376,6 +464,133 @@ void main() {
       await pump(tester, const []);
       expect(find.textContaining('Belum ada pemasukan'), findsOneWidget);
       expect(pdfButton(tester).onPressed, isNull);
+    });
+
+    testWidgets('pengeluaran naik berwarna buruk, pemasukan naik berwarna baik', (tester) async {
+      useSize(tester, const Size(400, 1600));
+      await pump(tester, [
+        _tx(TransactionType.income, 2000, DateTime(2026, 11, 2)),
+        _tx(TransactionType.expense, 3000, DateTime(2026, 11, 2)),
+        _tx(TransactionType.income, 1000, DateTime(2026, 10, 2)),
+        _tx(TransactionType.expense, 2000, DateTime(2026, 10, 2)),
+      ]);
+      final context = tester.element(find.text('Selisih'));
+      Color? chip(String label) => tester.widget<TagChip>(find.widgetWithText(TagChip, label)).color;
+      expect(chip('Naik 100,0%'), AppTheme.income(context));
+      expect(chip('Naik 50,0%'), AppTheme.expense(context));
+      expect(find.textContaining('Dibandingkan dengan'), findsOneWidget);
+    });
+
+    testWidgets('tanpa transaksi di periode sebelumnya tertulis "-" dan alasannya', (tester) async {
+      useSize(tester, const Size(400, 1600));
+      await pump(tester, [_tx(TransactionType.expense, 3000, DateTime(2026, 11, 2))]);
+      expect(find.text('-'), findsNWidgets(2));
+      expect(find.text('Baru'), findsNothing);
+      expect(find.textContaining('belum ada pembandingnya'), findsOneWidget);
+    });
+
+    testWidgets('kategori pemasukan dan pengeluaran punya daftar dan persentase sendiri',
+        (tester) async {
+      useSize(tester, const Size(400, 2000));
+      await pump(tester, [
+        for (var i = 0; i < 3; i++)
+          _tx(TransactionType.expense, 1000, DateTime(2026, 11, 2),
+              categoryId: 'e$i', categoryName: 'Belanja $i'),
+        _tx(TransactionType.income, 5000, DateTime(2026, 11, 2),
+            categoryId: 'g', categoryName: 'Gaji'),
+      ]);
+      expect(find.text('Pengeluaran per Kategori'), findsOneWidget);
+      expect(find.text('Pemasukan per Kategori'), findsOneWidget);
+      expect(percentLabels([1000, 1000, 1000]), unorderedEquals(['33,4%', '33,3%', '33,3%']));
+      expect(find.text('33,4%'), findsOneWidget);
+      expect(find.text('33,3%'), findsNWidgets(2));
+      expect(find.text('100,0%'), findsOneWidget);
+    });
+
+    testWidgets('ketuk dua kali hanya menyusun satu PDF', (tester) async {
+      final result = Completer<Uint8List>();
+      var builds = 0;
+      await pump(
+        tester,
+        [_tx(TransactionType.expense, 3000, DateTime(2026, 11, 2))],
+        pdfBuilder: (data, {required includeDetails, required categorySwatches}) {
+          builds++;
+          return result.future;
+        },
+      );
+      await tester.tap(find.text('Buat PDF'));
+      await tester.tap(find.text('Buat PDF'));
+      await tester.pump();
+      expect(builds, 1);
+      expect(find.text('Menyusun PDF...'), findsOneWidget);
+      expect(pdfButton(tester).onPressed, isNull);
+
+      result.completeError(StateError('gagal'));
+      await tester.pumpAndSettle();
+      expect(builds, 1);
+    });
+
+    testWidgets('PDF gagal disusun: ada pesan dan bisa dicoba lagi', (tester) async {
+      await pump(
+        tester,
+        [_tx(TransactionType.expense, 3000, DateTime(2026, 11, 2))],
+        pdfBuilder: (data, {required includeDetails, required categorySwatches}) async =>
+            throw StateError('memori penuh'),
+      );
+      await tester.tap(find.text('Buat PDF'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(find.text('PDF gagal dibuat. Coba lagi.'), findsOneWidget);
+      expect(find.byType(ReportPreviewScreen), findsNothing);
+      expect(pdfButton(tester).onPressed, isNotNull);
+    });
+
+    testWidgets('gagal membagikan: ada pesan dan tombolnya hidup lagi', (tester) async {
+      const channel = MethodChannel('net.nfet.printing');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method == 'sharePdf') throw PlatformException(code: 'gagal');
+        // Tanpa canRaster, pratinjau diganti keterangan dan dokumennya tidak digambar.
+        return call.method == 'printingInfo' ? <String, dynamic>{} : null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      await tester.pumpWidget(MaterialApp(
+        home: ReportPreviewScreen(bytes: Uint8List(0), fileName: 'laporan.pdf'),
+      ));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Pratinjau tidak bisa ditampilkan'), findsOneWidget);
+      await tester.tap(find.text('Bagikan'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Laporan gagal dibagikan. Coba lagi.'), findsOneWidget);
+      expect(
+        tester.widget<ElevatedButton>(find.widgetWithText(ElevatedButton, 'Bagikan')).onPressed,
+        isNotNull,
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 5));
+    });
+
+    testWidgets('layar kecil, teks besar, dan nominal terbesar tetap muat', (tester) async {
+      useSize(tester, const Size(360, 640));
+      final transactions = [
+        for (final month in [10, 11])
+          for (final type in [TransactionType.income, TransactionType.expense])
+            for (var i = 0; i < 4; i++)
+              _tx(type, 999999999999 - i, DateTime(2026, month, 2 + i),
+                  categoryId: 'c$i', categoryName: 'Kategori bernama sangat panjang sekali $i'),
+      ];
+      for (final scale in [1.0, 1.3, 1.5, 2.0]) {
+        for (final dark in [false, true]) {
+          await pump(tester, transactions, textScale: scale, dark: dark);
+          for (var i = 0; i < 12; i++) {
+            await tester.drag(find.byType(ListView), const Offset(0, -300));
+            await tester.pumpAndSettle();
+          }
+          expect(tester.takeException(), isNull, reason: 'skala $scale, gelap $dark');
+          await tester.pumpWidget(const SizedBox());
+        }
+      }
     });
   });
 }

@@ -6,20 +6,14 @@ import 'package:tally/core/theme/app_theme.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/reminders/presentation/providers/reminder_providers.dart';
 import 'package:tally/shared/models/reminder_model.dart';
+import 'package:tally/shared/widgets/ui.dart';
 
-/// Pengaturan pengingat mencatat
+/// Pengaturan pengingat mencatat.
 class ReminderSheet extends ConsumerStatefulWidget {
   const ReminderSheet({super.key});
 
-  static Future<void> show(BuildContext context) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      useSafeArea: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => const ReminderSheet(),
-    );
-  }
+  static Future<void> show(BuildContext context) =>
+      showAppSheet<void>(context, builder: (_) => const ReminderSheet());
 
   @override
   ConsumerState<ReminderSheet> createState() => _ReminderSheetState();
@@ -37,7 +31,8 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
   bool _blocked = false;
 
   bool _isXiaomi = false;
-  String? _message;
+  bool _testSent = false;
+  String? _error;
 
   @override
   void initState() {
@@ -79,7 +74,8 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
     HapticFeedback.lightImpact();
     setState(() {
       _busy = true;
-      _message = null;
+      _testSent = false;
+      _error = null;
     });
     final applied = await ref.read(reminderSettingsProvider.notifier).setEnabled(enabled);
     if (!mounted) return;
@@ -91,15 +87,18 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
   }
 
   Future<void> _sendTest() async {
-    String message;
+    var sent = false;
     try {
       await ref.read(reminderServiceProvider).showTest();
-      message = 'Notifikasi tes dikirim. Cek panel notifikasi, ya.';
+      sent = true;
     } catch (e) {
       debugPrint('Notifikasi tes gagal: $e');
-      message = 'Notifikasi tes gagal dikirim. Coba lagi sebentar.';
     }
-    if (mounted) setState(() => _message = message);
+    if (!mounted) return;
+    setState(() {
+      _testSent = sent;
+      _error = sent ? null : 'Notifikasi tes gagal dikirim. Coba lagi sebentar.';
+    });
   }
 
   Future<ReminderTime?> _pickTime(ReminderTime initial) async {
@@ -125,7 +124,7 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
 
     final time = ReminderTime(picked.hour, picked.minute);
     final isDuplicate = time != initial && ref.read(reminderSettingsProvider).times.contains(time);
-    setState(() => _message = isDuplicate ? 'Jam $time sudah ada di daftar.' : null);
+    setState(() => _error = isDuplicate ? 'Jam $time sudah ada di daftar.' : null);
     return isDuplicate ? null : time;
   }
 
@@ -165,99 +164,86 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
     final notifier = ref.read(reminderSettingsProvider.notifier);
     final blocked = settings.enabled && _blocked;
 
-    return Material(
-      color: AppTheme.cardBg(context),
-      borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      clipBehavior: Clip.antiAlias,
-      child: SingleChildScrollView(
-        padding: EdgeInsets.fromLTRB(20, 20, 20, 24 + MediaQuery.paddingOf(context).bottom),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppTheme.border(context),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
+    return SheetFrame(
+      title: 'Pengingat mencatat',
+      icon: Icons.notifications_rounded,
+      error: _error,
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (_testSent) ...[
+            Semantics(
+              liveRegion: true,
+              child: _caption('Notifikasi tes dikirim. Cek panel notifikasi, ya.'),
             ),
-            const SizedBox(height: 18),
-            Row(
-              children: [
-                Icon(Icons.notifications_rounded, size: 24, color: AppTheme.textPrimary(context)),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Pengingat Mencatat',
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.textPrimary(context),
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Tutup',
-                  icon: const Icon(Icons.close_rounded, size: 20),
-                  onPressed: () => Navigator.of(context).pop(),
-                  color: AppTheme.textSecondary(context),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
+          ],
+          ElevatedButton.icon(
+            onPressed: settings.enabled && !blocked ? _sendTest : null,
+            icon: const Icon(Icons.notifications_active_rounded, size: 20),
+            label: const Text('Tes notifikasi'),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _card(
             SwitchListTile(
-              contentPadding: EdgeInsets.zero,
+              contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
               title: _title('Ingatkan aku mencatat'),
               subtitle: _caption(_status(settings)),
               value: settings.enabled,
               onChanged: _busy ? null : _setEnabled,
             ),
-            if (_denied || blocked) ...[
-              const SizedBox(height: 4),
-              _buildPermissionNotice(),
-              const SizedBox(height: 8),
-            ],
-            const SizedBox(height: 8),
-            _caption('Jam pengingat'),
-            for (final time in settings.times)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Icon(Icons.schedule_rounded, color: AppTheme.textPrimary(context)),
-                title: Text(
-                  '$time',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: AppTheme.textPrimary(context),
+          ),
+          if (_denied || blocked) ...[const SizedBox(height: 12), _permissionNotice()],
+          const SizedBox(height: 20),
+          const FieldLabel('Jam pengingat'),
+          _card(
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                for (final time in settings.times)
+                  ListTile(
+                    contentPadding: const EdgeInsets.only(left: 12, right: 4),
+                    leading: IconTile(
+                      icon: Icons.schedule_rounded,
+                      color: AppTheme.accent(context),
+                      size: 36,
+                    ),
+                    title: Text(
+                      '$time',
+                      style: AppTheme.amount(
+                        18,
+                        AppTheme.textPrimary(context),
+                        weight: FontWeight.w800,
+                      ),
+                    ),
+                    trailing: settings.times.length > 1
+                        ? IconButton(
+                            tooltip: 'Hapus jam $time',
+                            icon: const Icon(Icons.delete_outline_rounded, size: 20),
+                            color: AppTheme.textSecondary(context),
+                            onPressed: () => notifier.removeTime(time),
+                          )
+                        : null,
+                    onTap: () => _editTime(time),
                   ),
-                ),
-                trailing: settings.times.length > 1
-                    ? IconButton(
-                        tooltip: 'Hapus jam $time',
-                        icon: const Icon(Icons.delete_outline_rounded, size: 20),
-                        color: AppTheme.textSecondary(context),
-                        onPressed: () => notifier.removeTime(time),
-                      )
-                    : null,
-                onTap: () => _editTime(time),
-              ),
-            if (settings.times.length < ReminderSettings.maxTimes)
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed: _addTime,
-                  icon: const Icon(Icons.add_rounded, size: 20),
-                  label: const Text('Tambah jam'),
-                ),
-              ),
-            const SizedBox(height: 8),
+                if (settings.times.length < ReminderSettings.maxTimes)
+                  TextButton.icon(
+                    onPressed: _addTime,
+                    icon: const Icon(Icons.add_rounded, size: 20),
+                    label: const Text('Tambah jam'),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          _card(
             SwitchListTile(
-              contentPadding: EdgeInsets.zero,
+              contentPadding: const EdgeInsets.fromLTRB(16, 4, 12, 4),
               title: _title('Lewati kalau sudah mencatat'),
               subtitle: _caption(
                 'Nggak diingatkan lagi kalau hari ini sudah ada transaksi. '
@@ -266,79 +252,83 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
               value: settings.skipIfRecorded,
               onChanged: notifier.setSkipIfRecorded,
             ),
-            const SizedBox(height: 12),
-            ElevatedButton.icon(
-              onPressed: settings.enabled && !blocked ? _sendTest : null,
-              icon: const Icon(Icons.notifications_active_outlined, size: 20),
-              label: const Text('Tes notifikasi'),
-            ),
-            if (_message != null) ...[
-              const SizedBox(height: 10),
-              Semantics(liveRegion: true, child: _caption(_message!)),
-            ],
-            const SizedBox(height: 14),
-            _caption(
-              _isXiaomi
-                  ? 'Di HP Xiaomi, Redmi, dan POCO, pengingat bisa tertahan sistem. Buka info '
-                      'aplikasi Tally di Pengaturan, lalu nyalakan Autostart (Mulai otomatis).'
-                  : 'Pengingat nggak muncul? Izinkan Tally berjalan di latar belakang lewat '
-                      'pengaturan baterai HP.',
-            ),
-            const SizedBox(height: 6),
-            _caption('Demi hemat baterai, pengingat bisa muncul agak lewat dari jamnya.'),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildPermissionNotice() {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppTheme.subtleBg(context),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.error(context).withValues(alpha: 0.5)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            _denied
-                ? 'Pengingat belum bisa nyala karena notifikasi Tally belum diizinkan.'
-                : 'Notifikasi Tally dimatikan di pengaturan HP, jadi pengingat nggak akan muncul.',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w500,
-              color: AppTheme.textPrimary(context),
-            ),
           ),
-          TextButton(
-            style: TextButton.styleFrom(padding: EdgeInsets.zero),
-            onPressed: () => ref.read(reminderServiceProvider).openNotificationSettings(),
-            child: const Text('Buka pengaturan notifikasi'),
+          const SizedBox(height: 16),
+          _hint(
+            _isXiaomi ? Icons.rocket_launch_rounded : Icons.battery_saver_rounded,
+            _isXiaomi
+                ? 'Di HP Xiaomi, Redmi, dan POCO, pengingat bisa tertahan sistem. Buka info '
+                    'aplikasi Tally di Pengaturan, lalu nyalakan Autostart (Mulai otomatis).'
+                : 'Pengingat nggak muncul? Izinkan Tally berjalan di latar belakang lewat '
+                    'pengaturan baterai HP.',
+          ),
+          const SizedBox(height: 8),
+          _hint(
+            Icons.schedule_rounded,
+            'Demi hemat baterai, pengingat bisa muncul agak lewat dari jamnya.',
           ),
         ],
       ),
     );
   }
 
+  Widget _card(Widget child) => AppCard(
+        color: AppTheme.subtleBg(context),
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        child: child,
+      );
+
+  Widget _permissionNotice() => AppCard(
+        color: AppTheme.tint(context, AppTheme.error(context)),
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              _denied
+                  ? 'Pengingat belum bisa nyala karena notifikasi Tally belum diizinkan.'
+                  : 'Notifikasi Tally dimatikan di pengaturan HP, jadi pengingat nggak akan muncul.',
+              style: TextStyle(
+                fontSize: 13,
+                height: 1.4,
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary(context),
+              ),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(padding: EdgeInsets.zero),
+              onPressed: () => ref.read(reminderServiceProvider).openNotificationSettings(),
+              child: const Text('Buka pengaturan notifikasi'),
+            ),
+          ],
+        ),
+      );
+
+  Widget _hint(IconData icon, String text) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: AppTheme.textSecondary(context)),
+          const SizedBox(width: 10),
+          Expanded(child: _caption(text)),
+        ],
+      );
+
   Widget _title(String text) => Text(
         text,
         style: TextStyle(
           fontSize: 15,
-          fontWeight: FontWeight.w600,
+          fontWeight: FontWeight.w700,
           color: AppTheme.textPrimary(context),
         ),
       );
 
   Widget _caption(String text) => Text(
         text,
-        style: TextStyle(fontSize: 12, height: 1.4, color: AppTheme.textSecondary(context)),
+        style: TextStyle(fontSize: 12.5, height: 1.4, color: AppTheme.textSecondary(context)),
       );
 }
 
-/// Tombol lonceng di app bar: terisi saat pengingat menyala, garis tepi saat mati
+/// Tombol lonceng di app bar: terisi dan berwarna saat pengingat menyala, garis tepi saat mati.
 class ReminderBellButton extends ConsumerWidget {
   const ReminderBellButton({super.key});
 
@@ -350,7 +340,7 @@ class ReminderBellButton extends ConsumerWidget {
       icon: Icon(
         enabled ? Icons.notifications_rounded : Icons.notifications_none_rounded,
         size: 22,
-        color: AppTheme.textPrimary(context),
+        color: enabled ? AppTheme.accent(context) : AppTheme.textPrimary(context),
       ),
       onPressed: () {
         HapticFeedback.lightImpact();
