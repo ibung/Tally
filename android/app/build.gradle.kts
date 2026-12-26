@@ -52,7 +52,7 @@ android {
         release {
             if (tallyIdSuffix.isNotEmpty()) {
                 applicationIdSuffix = tallyIdSuffix
-                manifestPlaceholders["appLabel"] = "Tally Dev"
+                manifestPlaceholders["appLabel"] = "Tally Tes"
             }
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
