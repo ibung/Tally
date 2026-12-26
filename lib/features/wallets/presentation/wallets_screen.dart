@@ -1,513 +1,282 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:tally/core/theme/app_section.dart';
 import 'package:tally/core/theme/app_theme.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
+import 'package:tally/features/wallets/presentation/widgets/wallet_card.dart';
 import 'package:tally/features/wallets/presentation/widgets/wallet_form_sheet.dart';
+import 'package:tally/features/wallets/presentation/widgets/wallet_hero_card.dart';
+import 'package:tally/features/wallets/presentation/widgets/wallet_options_sheet.dart';
 import 'package:tally/shared/models/wallet_model.dart';
+import 'package:tally/shared/providers/ledger.dart';
+import 'package:tally/shared/providers/visual_providers.dart';
+import 'package:tally/shared/widgets/ui.dart';
 
-class WalletsScreen extends ConsumerStatefulWidget {
+class WalletsScreen extends StatelessWidget {
   const WalletsScreen({super.key});
 
   @override
-  ConsumerState<WalletsScreen> createState() => _WalletsScreenState();
+  Widget build(BuildContext context) =>
+      const SectionTheme(section: AppSection.wallets, child: _WalletsView());
 }
 
-class _WalletsScreenState extends ConsumerState<WalletsScreen> {
-  bool _showArchived = false;
+class _WalletsView extends ConsumerStatefulWidget {
+  const _WalletsView();
 
-  IconData _getWalletIcon(String type) {
-    switch (type) {
-      case 'bank':
-        return Icons.account_balance_outlined;
-      case 'e-wallet':
-        return Icons.phone_android_rounded;
-      case 'other':
-        return Icons.credit_card_outlined;
-      default:
-        return Icons.payments_outlined;
+  @override
+  ConsumerState<_WalletsView> createState() => _WalletsViewState();
+}
+
+class _WalletsViewState extends ConsumerState<_WalletsView> {
+  bool _archived = false;
+
+  void _add() => WalletFormSheet.show(context);
+
+  Future<void> _openOptions(WalletModel wallet) async {
+    final action = await WalletOptionsSheet.show(
+      context,
+      wallet: wallet,
+      color: ref.read(walletSwatchesProvider).colorOf(context, wallet.id),
+    );
+    if (!mounted) return;
+    switch (action) {
+      case null:
+        break;
+      case WalletAction.edit:
+        await WalletFormSheet.show(context, wallet: wallet);
+      case WalletAction.toggleArchive:
+        await _toggleArchive(wallet);
+      case WalletAction.delete:
+        await _delete(wallet);
     }
   }
 
-  String _getWalletTypeLabel(String type) {
-    switch (type) {
-      case 'bank':
-        return 'Rekening Bank';
-      case 'e-wallet':
-        return 'E-Wallet';
-      case 'other':
-        return 'Lainnya';
-      default:
-        return 'Tunai';
+  Future<void> _toggleArchive(WalletModel wallet) async {
+    final archive = !wallet.isArchived;
+    if (archive) {
+      final balance = wallet.currentBalance == 0
+          ? ''
+          : 'Saldonya, ${CurrencyFormatter.format(wallet.currentBalance)}, '
+              'tidak lagi dihitung di total saldo. ';
+      final ok = await confirmDialog(
+        context,
+        title: 'Arsipkan "${wallet.name}"?',
+        message: 'Dompet ini tidak muncul lagi saat mencatat transaksi. $balance'
+            'Riwayatnya tetap ada dan kamu bisa memulihkannya kapan saja.',
+        confirmLabel: 'Arsipkan',
+        destructive: false,
+      );
+      if (!ok || !mounted) return;
     }
-  }
-
-  void _showWalletOptions(BuildContext context, WalletModel wallet) {
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
-        decoration: BoxDecoration(
-          color: AppTheme.cardBg(context),
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Center(
-              child: Container(
-                width: 36,
-                height: 4,
-                decoration: BoxDecoration(
-                  color: AppTheme.border(context),
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-            const SizedBox(height: 16),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text(
-                wallet.name,
-                style: TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            ListTile(
-              leading: Icon(Icons.edit_outlined, color: AppTheme.textPrimary(context)),
-              title: Text('Edit Dompet', style: TextStyle(color: AppTheme.textPrimary(context))),
-              onTap: () {
-                Navigator.pop(ctx);
-                WalletFormSheet.show(context, wallet: wallet);
-              },
-            ),
-            ListTile(
-              leading: Icon(
-                wallet.isArchived ? Icons.unarchive_outlined : Icons.archive_outlined,
-                color: AppTheme.textPrimary(context),
-              ),
-              title: Text(
-                wallet.isArchived ? 'Pulihkan Dompet' : 'Arsipkan Dompet',
-                style: TextStyle(color: AppTheme.textPrimary(context)),
-              ),
-              subtitle: Text(
-                wallet.isArchived
-                    ? 'Kembalikan dompet ke daftar aktif'
-                    : 'Sembunyikan dompet dari transaksi baru',
-                style: TextStyle(fontSize: 12, color: AppTheme.textSecondary(context)),
-              ),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await ref
-                    .read(walletsProvider.notifier)
-                    .toggleArchive(wallet.id, !wallet.isArchived);
-              },
-            ),
-            ListTile(
-              leading: Icon(Icons.delete_outline, color: AppTheme.textPrimary(context)),
-              title: Text('Hapus Dompet', style: TextStyle(color: AppTheme.textPrimary(context))),
-              onTap: () {
-                Navigator.pop(ctx);
-                _confirmDelete(context, wallet);
-              },
-            ),
-          ],
-        ),
-      ),
+    await _apply(
+      () => ref.read(walletsProvider.notifier).toggleArchive(wallet.id, archive),
+      done: 'Dompet "${wallet.name}" ${archive ? 'diarsipkan' : 'dipulihkan'}',
     );
   }
 
-  void _confirmDelete(BuildContext context, WalletModel wallet) {
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppTheme.cardBg(context),
-        title: Text(
-          'Hapus Dompet?',
-          style: TextStyle(fontWeight: FontWeight.bold, color: AppTheme.textPrimary(context)),
-        ),
-        content: Text(
-          'Yakin ingin menghapus "${wallet.name}"? Jika dompet memiliki riwayat transaksi, disarankan untuk mengarsipkannya saja.',
-          style: TextStyle(color: AppTheme.textSecondary(context)),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            style: TextButton.styleFrom(foregroundColor: AppTheme.textSecondary(context)),
-            child: const Text('Batal'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.primaryButtonBg(context),
-              foregroundColor: AppTheme.primaryButtonText(context),
-            ),
-            onPressed: () async {
-              Navigator.pop(ctx);
-              await ref.read(walletsProvider.notifier).deleteWallet(wallet.id);
-            },
-            child: const Text('Hapus'),
-          ),
-        ],
-      ),
+  Future<void> _delete(WalletModel wallet) async {
+    final int count;
+    try {
+      count = await ref.read(walletRepositoryProvider).countOwnTransactions(wallet.id);
+    } catch (_) {
+      _notify('Gagal membaca transaksi dompet ini. Coba lagi.');
+      return;
+    }
+    if (!mounted) return;
+    final erased = count == 0
+        ? 'Tidak ada transaksi yang ikut terhapus.'
+        : '$count transaksi di dompet ini ikut terhapus dan tidak bisa dikembalikan.';
+    final ok = await confirmDialog(
+      context,
+      title: 'Hapus "${wallet.name}"?',
+      message: '$erased Transfer dengan dompet lain tetap ada, jadi saldo dompet lain tidak berubah.\n\n'
+          'Kalau riwayatnya masih diperlukan, lebih aman arsipkan saja dompet ini.',
+      confirmLabel: 'Hapus',
     );
+    if (!ok || !mounted) return;
+    await _apply(
+      () => ref.read(walletsProvider.notifier).deleteWallet(wallet.id),
+      done: 'Dompet "${wallet.name}" dihapus',
+    );
+  }
+
+  Future<void> _apply(Future<void> Function() change, {required String done}) async {
+    var message = done;
+    try {
+      await change();
+    } catch (e) {
+      message = e is LedgerException ? e.message : 'Gagal menyimpan. Coba lagi.';
+    }
+    _notify(message);
+  }
+
+  void _notify(String message) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
-  Widget build(BuildContext context) {
-    final walletsAsync = ref.watch(walletsProvider);
-    final totalBalance = ref.watch(totalActiveBalanceProvider);
-
-    return Scaffold(
-      backgroundColor: AppTheme.bg(context),
-      body: RefreshIndicator(
-        color: AppTheme.textPrimary(context),
-        backgroundColor: AppTheme.cardBg(context),
-        onRefresh: () => ref.read(walletsProvider.notifier).refresh(),
-        child: CustomScrollView(
-          physics: const AlwaysScrollableScrollPhysics(),
-          slivers: [
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    // Header Total Saldo Hero Card
-                    Container(
-                      padding: const EdgeInsets.all(22),
-                      decoration: BoxDecoration(
-                        color: AppTheme.cardBg(context),
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: AppTheme.borderStrong(context), width: 1.5),
-                        boxShadow: [
-                          BoxShadow(
-                            color: AppTheme.isDark(context) ? const Color(0x20000000) : const Color(0x08000000),
-                            blurRadius: 10,
-                            offset: const Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.account_balance_wallet_rounded,
-                                size: 18,
-                                color: AppTheme.textSecondary(context),
-                              ),
-                              const SizedBox(width: 8),
-                              Text(
-                                'Total Saldo Saat Ini',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                  color: AppTheme.textSecondary(context),
-                                  letterSpacing: 0.2,
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          Text(
-                            CurrencyFormatter.format(totalBalance),
-                            style: TextStyle(
-                              fontSize: 28,
-                              fontWeight: FontWeight.w800,
-                              color: AppTheme.textPrimary(context),
-                              letterSpacing: -1,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-
-                    // Controls Header: Tab Aktif/Arsip & Tambah Dompet
-                    Row(
-                      children: [
-                        // Toggle Filter
-                        Container(
-                          padding: const EdgeInsets.all(3),
-                          decoration: BoxDecoration(
-                            color: AppTheme.chipBg(context),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Row(
-                            children: [
-                              _FilterChip(
-                                label: 'Aktif',
-                                selected: !_showArchived,
-                                onTap: () => setState(() => _showArchived = false),
-                              ),
-                              _FilterChip(
-                                label: 'Diarsipkan',
-                                selected: _showArchived,
-                                onTap: () => setState(() => _showArchived = true),
-                              ),
-                            ],
-                          ),
+  Widget build(BuildContext context) => Scaffold(
+        backgroundColor: AppTheme.bg(context),
+        floatingActionButton: FloatingActionButton.extended(
+          // Tab lain punya tombol sejenis; tag bawaan yang sama akan bentrok saat pindah halaman.
+          heroTag: null,
+          onPressed: _add,
+          icon: const Icon(Icons.add_rounded),
+          label: const Text('Tambah'),
+        ),
+        body: RefreshIndicator(
+          color: AppTheme.accent(context),
+          backgroundColor: AppTheme.cardBg(context),
+          onRefresh: () => ref.read(walletsProvider.notifier).refresh(),
+          child: CustomScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            slivers: ref.watch(walletsProvider).when(
+                  skipLoadingOnReload: true,
+                  loading: () => const [
+                    SliverFillRemaining(child: Center(child: CircularProgressIndicator())),
+                  ],
+                  error: (_, __) => [
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(
+                        child: EmptyState(
+                          icon: Icons.error_outline_rounded,
+                          title: 'Dompet gagal dimuat',
+                          message: 'Datamu masih tersimpan di HP ini. Coba muat ulang.',
+                          actionLabel: 'Muat ulang',
+                          onAction: () => ref.invalidate(walletsProvider),
                         ),
-                        const Spacer(),
-
-                        // Tombol Tambah Dompet
-                        InkWell(
-                          onTap: () => WalletFormSheet.show(context),
-                          borderRadius: BorderRadius.circular(10),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: AppTheme.primaryButtonBg(context),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(Icons.add_rounded, size: 16, color: AppTheme.primaryButtonText(context)),
-                                const SizedBox(width: 6),
-                                Text(
-                                  'Tambah',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.bold,
-                                    color: AppTheme.primaryButtonText(context),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ],
+                  data: _content,
+                ),
+          ),
+        ),
+      );
+
+  List<Widget> _content(List<WalletModel> all) {
+    final shown = [
+      for (final w in all)
+        if (w.isArchived == _archived) w,
+    ];
+    return [
+      SliverPadding(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+        sliver: SliverToBoxAdapter(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              WalletHeroCard(
+                total: ref.watch(totalActiveBalanceProvider),
+                wallets: [
+                  for (final w in all)
+                    if (!w.isArchived) w,
+                ],
+                swatches: ref.watch(walletSwatchesProvider),
+              ),
+              const SizedBox(height: 24),
+              SegmentedTabs<bool>(
+                items: const [
+                  (value: false, label: 'Aktif', icon: null, color: null),
+                  (value: true, label: 'Diarsipkan', icon: null, color: null),
+                ],
+                value: _archived,
+                onChanged: (archived) => setState(() => _archived = archived),
+              ),
+            ],
+          ),
+        ),
+      ),
+      SliverPadding(
+        // Ruang bawah supaya dompet terakhir tidak tertutup tombol Tambah
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 96),
+        sliver: shown.isEmpty
+            ? SliverToBoxAdapter(child: _empty())
+            : _archived
+                ? SliverToBoxAdapter(child: _archive(shown))
+                : _activeGrid(shown),
+      ),
+    ];
+  }
+
+  /// Dua kartu sebaris, atau satu kalau teksnya diperbesar. Kartu terakhir yang sendirian
+  /// melebar penuh.
+  Widget _activeGrid(List<WalletModel> wallets) {
+    final swatches = ref.watch(walletSwatchesProvider);
+    final columns = MediaQuery.textScalerOf(context).scale(10) > 12.5 ? 1 : 2;
+    return SliverList.separated(
+      itemCount: (wallets.length / columns).ceil(),
+      separatorBuilder: (_, __) => const SizedBox(height: 12),
+      itemBuilder: (context, row) => IntrinsicHeight(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            for (final (i, wallet) in wallets.skip(row * columns).take(columns).indexed) ...[
+              if (i > 0) const SizedBox(width: 12),
+              Expanded(
+                child: WalletCard(
+                  key: ValueKey(wallet.id),
+                  wallet: wallet,
+                  color: swatches.colorOf(context, wallet.id),
+                  onTap: () => _openOptions(wallet),
                 ),
               ),
-            ),
-
-            // List Dompet
-            walletsAsync.when(
-              loading: () => SliverFillRemaining(
-                child: Center(
-                  child: CircularProgressIndicator(
-                    color: AppTheme.textPrimary(context),
-                    strokeWidth: 2,
-                  ),
-                ),
-              ),
-              error: (err, stack) => SliverFillRemaining(
-                child: Center(
-                  child: Text(
-                    'Gagal memuat dompet: $err',
-                    style: TextStyle(color: AppTheme.textSecondary(context)),
-                  ),
-                ),
-              ),
-              data: (wallets) {
-                final filtered = wallets
-                    .where((w) => w.isArchived == _showArchived)
-                    .toList();
-
-                if (filtered.isEmpty) {
-                  return SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            _showArchived
-                                ? Icons.inventory_2_outlined
-                                : Icons.account_balance_wallet_outlined,
-                            size: 48,
-                            color: AppTheme.textMuted(context),
-                          ),
-                          const SizedBox(height: 12),
-                          Text(
-                            _showArchived
-                                ? 'Tidak ada dompet yang diarsipkan'
-                                : 'Belum ada dompet aktif',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                              color: AppTheme.textSecondary(context),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          Text(
-                            _showArchived
-                                ? 'Dompet yang diarsipkan akan muncul di sini'
-                                : 'Buat dompet pertama untuk mulai mencatat keuangan',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: AppTheme.textMuted(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }
-
-                return SliverPadding(
-                  padding: const EdgeInsets.only(left: 20, right: 20, bottom: 24),
-                  sliver: SliverList(
-                    delegate: SliverChildBuilderDelegate(
-                      (context, index) {
-                        final wallet = filtered[index];
-                        final icon = _getWalletIcon(wallet.type);
-                        final typeLabel = _getWalletTypeLabel(wallet.type);
-
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 12),
-                          decoration: BoxDecoration(
-                            color: AppTheme.cardBg(context),
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: AppTheme.border(context)),
-                          ),
-                          child: InkWell(
-                            onTap: () => _showWalletOptions(context, wallet),
-                            borderRadius: BorderRadius.circular(16),
-                            child: Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Row(
-                                children: [
-                                  // Icon Container
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: AppTheme.chipBg(context),
-                                      borderRadius: BorderRadius.circular(12),
-                                    ),
-                                    child: Icon(icon, color: AppTheme.textPrimary(context), size: 22),
-                                  ),
-                                  const SizedBox(width: 14),
-
-                                  // Name & Type
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          wallet.name,
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.bold,
-                                            color: AppTheme.textPrimary(context),
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          typeLabel,
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            color: AppTheme.textSecondary(context),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-
-                                  // Balance & Action Icon
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        CurrencyFormatter.format(wallet.currentBalance),
-                                        style: TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w700,
-                                          color: AppTheme.textPrimary(context),
-                                        ),
-                                      ),
-                                      if (wallet.isArchived)
-                                        Padding(
-                                          padding: const EdgeInsets.only(top: 2),
-                                          child: Text(
-                                            'Arsip',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              color: AppTheme.textMuted(context),
-                                              fontStyle: FontStyle.italic,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Icon(
-                                    Icons.more_vert_rounded,
-                                    size: 18,
-                                    color: AppTheme.textMuted(context),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                      childCount: filtered.length,
-                    ),
-                  ),
-                );
-              },
-            ),
+            ],
           ],
         ),
       ),
     );
   }
-}
 
-class _FilterChip extends StatelessWidget {
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _FilterChip({
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        decoration: BoxDecoration(
-          color: selected ? AppTheme.cardBg(context) : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          boxShadow: selected
-              ? [
-                  BoxShadow(
-                    color: AppTheme.isDark(context) ? const Color(0x30000000) : const Color(0x0A000000),
-                    blurRadius: 4,
-                    offset: const Offset(0, 1),
-                  ),
-                ]
-              : null,
+  Widget _archive(List<WalletModel> wallets) {
+    final swatches = ref.watch(walletSwatchesProvider);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          'Tidak muncul saat mencatat transaksi dan saldonya tidak dihitung di total.',
+          style: TextStyle(fontSize: 13, height: 1.4, color: AppTheme.textSecondary(context)),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 12,
-            fontWeight: selected ? FontWeight.bold : FontWeight.w500,
-            color: selected ? AppTheme.textPrimary(context) : AppTheme.textSecondary(context),
+        const SizedBox(height: 12),
+        AppCard(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: Column(
+            children: [
+              for (final (i, wallet) in wallets.indexed) ...[
+                if (i > 0) const Divider(indent: 70, endIndent: 14),
+                ArchivedWalletRow(
+                  key: ValueKey(wallet.id),
+                  wallet: wallet,
+                  color: swatches.colorOf(context, wallet.id),
+                  onTap: () => _openOptions(wallet),
+                ),
+              ],
+            ],
           ),
         ),
-      ),
+      ],
     );
   }
+
+  Widget _empty() => AppCard(
+        padding: EdgeInsets.zero,
+        child: SizedBox(
+          width: double.infinity,
+          child: _archived
+              ? const EmptyState(
+                  icon: Icons.archive_rounded,
+                  title: 'Tidak ada dompet di arsip',
+                  message: 'Dompet yang kamu arsipkan pindah ke sini.',
+                )
+              : EmptyState(
+                  icon: Icons.account_balance_wallet_rounded,
+                  title: 'Belum ada dompet aktif',
+                  message: 'Buat dompet untuk mulai mencatat uangmu.',
+                  actionLabel: 'Tambah Dompet',
+                  onAction: _add,
+                ),
+        ),
+      );
 }

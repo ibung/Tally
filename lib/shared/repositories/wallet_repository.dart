@@ -71,21 +71,30 @@ class WalletRepository {
     );
   }
 
+  /// Transaksi yang hanya milik dompet ?1. Transfer dengan dompet lain tidak termasuk.
+  static const _ownTransactions = '''
+    (type <> 'transfer' AND wallet_id = ?1)
+    OR (source_wallet_id = ?1 AND (destination_wallet_id IS NULL OR destination_wallet_id = ?1))
+    OR (destination_wallet_id = ?1 AND source_wallet_id IS NULL)
+  ''';
+
+  /// Banyaknya transaksi yang ikut terhapus oleh [delete].
+  Future<int> countOwnTransactions(String id) async {
+    final database = await _db.database;
+    final rows = await database.rawQuery(
+      'SELECT COUNT(*) AS total FROM transactions WHERE $_ownTransactions',
+      [id],
+    );
+    return (rows.first['total'] as num).toInt();
+  }
+
   /// Menghapus dompet beserta pemasukan dan pengeluarannya.
   /// Transfer dengan dompet lain tetap ada (sisi dompet ini menjadi NULL lewat foreign key),
   /// supaya saldo dompet lain itu tidak ikut berubah.
   Future<int> delete(String id) async {
     final database = await _db.database;
     return database.transaction((txn) async {
-      await txn.delete(
-        'transactions',
-        where: '''
-          (type <> 'transfer' AND wallet_id = ?1)
-          OR (source_wallet_id = ?1 AND (destination_wallet_id IS NULL OR destination_wallet_id = ?1))
-          OR (destination_wallet_id = ?1 AND source_wallet_id IS NULL)
-        ''',
-        whereArgs: [id],
-      );
+      await txn.delete('transactions', where: _ownTransactions, whereArgs: [id]);
       return txn.delete('wallets', where: 'id = ?', whereArgs: [id]);
     });
   }

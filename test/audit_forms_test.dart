@@ -361,10 +361,11 @@ void main() {
       expect(await balance(t, 'Tunai'), 70000);
     });
 
-    auditTest('BUG W3: konfirmasi hapus dompet harus menyebut transaksi & transfer ikut terhapus', (t) async {
+    auditTest('BUG W3: konfirmasi hapus dompet menyebut transaksi yang ikut terhapus dan nasib transfernya', (t) async {
       phone(t, size: const Size(411, 890));
       await seed(t, wallets: {'BCA': 1000000, 'GoPay': 0}, txs: [
         txRow('tf', type: 'transfer', amount: 400000, src: 'BCA', dst: 'GoPay'),
+        txRow('x', amount: 5000, wallet: 'GoPay'),
       ]);
       await launchApp(t);
       await tapTab(t, 'Dompet');
@@ -379,9 +380,11 @@ void main() {
           .join(' ');
       await t.tap(find.widgetWithText(ElevatedButton, 'Hapus'));
       await settle(t);
-      // Akibat nyata: riwayat transfer hilang dan saldo BCA melompat lagi ke 1.000.000
-      expect(await allTx(t), isEmpty);
-      expect(await balance(t, 'BCA'), 1000000);
+      // Transfer tetap ada supaya saldo BCA tidak melompat; hanya transaksi GoPay yang hilang.
+      expect((await allTx(t)).map((r) => r['id']), ['tf']);
+      expect(await balance(t, 'BCA'), 600000);
+      expect(text, contains('1 transaksi'));
+      expect(text, contains('Transfer dengan dompet lain tetap ada'));
       expect(text.toLowerCase(), matches(RegExp(r'transaksi.*(ikut )?(ter|di)hapus')),
           reason: 'dialog hanya berkata: "$text"');
     });

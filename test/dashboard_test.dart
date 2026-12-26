@@ -153,6 +153,9 @@ class FakeBudgetRepository implements BudgetRepository {
 
 // Fake Wallet Repository
 class FakeWalletRepository implements WalletRepository {
+  @override
+  Future<int> countOwnTransactions(String id) async => 0;
+
   final List<WalletModel> _wallets = [];
   bool broken = false;
 
