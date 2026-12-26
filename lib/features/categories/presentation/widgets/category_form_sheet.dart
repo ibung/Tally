@@ -184,6 +184,7 @@ class _IconPicker extends StatelessWidget {
       mainAxisSpacing: 10,
       crossAxisSpacing: 10,
       padding: EdgeInsets.zero,
+      primary: false,
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       children: [

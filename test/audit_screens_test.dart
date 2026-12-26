@@ -15,7 +15,6 @@ import 'package:tally/core/theme/app_theme.dart';
 import 'package:tally/core/theme/theme_provider.dart';
 import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/budgets/presentation/providers/budget_providers.dart';
-import 'package:tally/features/categories/presentation/helpers/chart_palette.dart';
 import 'package:tally/features/categories/presentation/providers/category_providers.dart';
 import 'package:tally/features/categories/presentation/widgets/category_pie_chart.dart';
 import 'package:tally/features/history/presentation/history_screen.dart';
@@ -27,6 +26,7 @@ import 'package:tally/features/wallets/presentation/providers/wallet_providers.d
 import 'package:tally/shared/models/category_model.dart';
 import 'package:tally/shared/models/report_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
+import 'package:tally/shared/providers/visual_providers.dart';
 import 'package:tally/shared/repositories/transaction_repository.dart';
 
 late Directory _tmp;
@@ -137,6 +137,27 @@ Future<T> _value<T>(ProviderContainer c, ProviderListenable<AsyncValue<T>> p) as
 
 ByteData _font(String name) =>
     ByteData.sublistView(File('assets/fonts/$name').readAsBytesSync());
+
+/// Daftar kategori tetap tanpa database, semuanya berikon sama supaya berebut warna yang sama.
+class _FixedCategories extends CategoriesNotifier {
+  _FixedCategories(this.ids);
+
+  final List<String> ids;
+
+  @override
+  Future<List<CategoryModel>> build() async => [
+        for (final (i, id) in ids.indexed)
+          CategoryModel(
+            id: id,
+            name: id,
+            type: CategoryType.expense,
+            icon: 'food',
+            color: '#0A0A0A',
+            createdAt: DateTime(2026, 1, i + 1),
+            updatedAt: DateTime(2026, 1, i + 1),
+          ),
+      ];
+}
 
 // ---------------------------------------------------------------- widget app
 
@@ -573,16 +594,17 @@ void main() {
       t.view.devicePixelRatio = 1.0;
       addTearDown(t.view.reset);
       await t.pumpWidget(ProviderScope(
+        overrides: [
+          categoriesProvider.overrideWith(
+            () => _FixedCategories(['a', 'b', 'c', 'Makan', 'Transport', 'Besar', 'Kecil']),
+          ),
+        ],
         child: MaterialApp(
           theme: AppTheme.lightTheme,
-          home: Scaffold(
-            body: SingleChildScrollView(
-              child: CategoryPieChart(items: items, animationProgress: 1, type: CategoryType.expense),
-            ),
-          ),
+          home: Scaffold(body: SingleChildScrollView(child: CategoryPieChart(items: items))),
         ),
       ));
-      await t.pump(const Duration(milliseconds: 400));
+      await t.pumpAndSettle();
     }
 
     Color rowColor(WidgetTester t, String name) {
@@ -594,7 +616,7 @@ void main() {
       await pumpPie(t, [for (final id in ['a', 'b', 'c']) item(id, 1000, 3000)]);
       final sum = t
           .widgetList<Text>(find.textContaining('%'))
-          .map((w) => double.parse(w.data!.replaceAll('%', '')))
+          .map((w) => double.parse(w.data!.replaceAll('%', '').replaceAll(',', '.')))
           .fold<double>(0, (a, b) => a + b);
       expect(sum, closeTo(100, 0.04));
     });
@@ -602,12 +624,20 @@ void main() {
     testWidgets('C2 warna kategori tetap sama walau peringkatnya berubah antar periode', (t) async {
       await pumpPie(t, [item('Makan', 800, 1000), item('Transport', 200, 1000)]);
       final before = rowColor(t, 'Makan');
+      expect(before, isNot(rowColor(t, 'Transport')));
       await pumpPie(t, [item('Transport', 800, 1000), item('Makan', 200, 1000)]);
       expect(rowColor(t, 'Makan'), before);
     });
 
-    test('C3 13 kategori mendapat 13 warna berbeda', () {
-      expect({for (var i = 0; i < 13; i++) ChartPalette.getColor(i, false)}.length, 13);
+    test('C3 13 kategori mendapat 13 warna berbeda', () async {
+      final c = ProviderContainer(overrides: [
+        categoriesProvider.overrideWith(() => _FixedCategories([for (var i = 0; i < 13; i++) 'k$i'])),
+      ]);
+      addTearDown(c.dispose);
+      await c.read(categoriesProvider.future);
+      final swatches = c.read(categorySwatchesProvider).values;
+      expect({for (final s in swatches) s.light}.length, 13);
+      expect({for (final s in swatches) s.dark}.length, 13);
     });
 
     testWidgets('C4 irisan kecil (0,5%) tetap tergambar di donat', (t) async {
@@ -617,12 +647,15 @@ void main() {
         matching: find.byWidgetPredicate((w) => w is CustomPaint && w.painter != null && w.size == const Size(240, 240)),
       );
       expect(donut, findsOneWidget);
-      expect(donut, paints..arc()..arc());
+      // Irisan bersudut bulat digambar sebagai path, satu per kategori.
+      expect(donut, paints..path()..path());
     });
 
     testWidgets('C5 kategori kecil tidak ditulis 0.0%', (t) async {
       await pumpPie(t, [item('Besar', 9999, 10000), item('Kecil', 1, 10000)]);
       expect(find.text('0.0%'), findsNothing);
+      expect(find.text('0,0%'), findsNothing);
+      expect(find.text('<0,1%'), findsOneWidget);
     });
 
     _appTest('C6 baris kategori yang dibuka tidak tertutup sendiri saat sinkron latar', (t) async {

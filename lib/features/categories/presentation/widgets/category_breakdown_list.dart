@@ -109,11 +109,15 @@ class _BreakdownRowState extends State<_BreakdownRow> {
   void _keepVisible() {
     if (!_justOpened) return;
     _justOpened = false;
-    Scrollable.ensureVisible(
-      context,
-      duration: _expandDuration,
-      alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
-    );
+    // Setelah frame ini, supaya tinggi akhir baris yang menutup sudah ikut dihitung.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.ensureVisible(
+        context,
+        duration: _expandDuration,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtStart,
+      );
+    });
   }
 
   @override
@@ -151,7 +155,6 @@ class _BreakdownRowState extends State<_BreakdownRow> {
                 duration: _expandDuration,
                 curve: Curves.easeOutCubic,
                 alignment: Alignment.topCenter,
-                onEnd: _keepVisible,
                 child: widget.selected
                     ? CategoryTransactionsDropdown(item: widget.item)
                     : const SizedBox(width: double.infinity),
@@ -235,6 +238,9 @@ class _BreakdownRowState extends State<_BreakdownRow> {
           AnimatedRotation(
             turns: widget.selected ? 0.5 : 0,
             duration: _expandDuration,
+            // Bukan onEnd milik AnimatedSize: itu tidak terpanggil jika isinya berubah tinggi lagi
+            // di tengah animasi, misalnya saat transaksinya selesai dimuat.
+            onEnd: _keepVisible,
             child: Icon(Icons.expand_more_rounded, size: 20, color: AppTheme.textSecondary(context)),
           ),
         ],
