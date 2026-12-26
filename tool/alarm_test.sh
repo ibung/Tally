@@ -31,9 +31,10 @@ XML
   adb shell input keyevent HOME; sleep 2
   [ "$3" = open ] || adb shell am kill $P
   if [ "$3" = doze ]; then adb shell dumpsys battery unplug >/dev/null; adb shell input keyevent SLEEP; adb shell dumpsys deviceidle force-idle; fi
-  for _ in $(seq 1 100); do
+  for _ in $(seq 1 400); do
     now=$(adb shell date +%s | tr -d '\r')
     if adb shell dumpsys notification --noredact | grep -A3 "NotificationRecord.*$P" | grep -q record_reminder; then shown=$((now - at)); break; fi
+    if [ "$3" = reopen ] && [ $((now - at)) -ge 15 ]; then adb shell am start -n $P/com.example.tally.MainActivity >/dev/null; fi
     [ $((now - at)) -gt 240 ] && break
     sleep 4
   done
@@ -45,4 +46,5 @@ run "aplikasi ditutup" 3 kill
 run "aplikasi di latar" 3 open
 run "HP tidur (doze)" 3 doze
 run "jadwal agak jauh" 8 kill
+run "aplikasi dibuka lagi setelah jamnya" 5 reopen
 adb logcat -d | grep -iE "ScheduledNotif|FLTLocal|AndroidRuntime|Pengingat gagal|flutter *:" | tail -30

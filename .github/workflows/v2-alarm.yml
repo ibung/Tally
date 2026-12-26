@@ -14,11 +14,23 @@ concurrency:
 
 jobs:
   alarm:
-    name: Pengingat di emulator
+    name: Pengingat di emulator (${{ matrix.kode }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - kode: lama
+            ref: d78d005
+          - kode: baru
+            ref: ${{ github.sha }}
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.ref }}
+          fetch-depth: 0
+      - run: git show ${{ github.sha }}:tool/alarm_test.sh > "$RUNNER_TEMP/alarm_test.sh"
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -38,4 +50,4 @@ jobs:
           api-level: 34
           target: google_apis
           arch: x86_64
-          script: bash tool/alarm_test.sh build/app/outputs/flutter-apk/app-release.apk
+          script: bash ${{ runner.temp }}/alarm_test.sh build/app/outputs/flutter-apk/app-release.apk

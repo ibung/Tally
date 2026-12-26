@@ -10,7 +10,9 @@ Future<T> pumpUntilDone<T>(WidgetTester t, Future<T> Function() work) async {
     result = work().whenComplete(() => done = true);
     result!.ignore();
   });
-  for (var i = 0; !done && i < 600; i++) {
+  // Batas waktu nyata, bukan jumlah putaran: di mesin lambat putarannya bisa habis duluan.
+  final elapsed = Stopwatch()..start();
+  while (!done && elapsed.elapsed < const Duration(seconds: 30)) {
     await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 1)));
     await t.pump(const Duration(milliseconds: 60));
   }
