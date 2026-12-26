@@ -125,7 +125,7 @@ Requirements: Android 7.0 (API 24) or newer.
 | Navigation | [go_router](https://pub.dev/packages/go_router) (`StatefulShellRoute` bottom tabs) |
 | Local database | [sqflite](https://pub.dev/packages/sqflite) (SQLite, indexed queries) |
 | Preferences | [shared_preferences](https://pub.dev/packages/shared_preferences) |
-| Reminders | [flutter_local_notifications](https://pub.dev/packages/flutter_local_notifications) (inexact alarms, no exact-alarm permission) |
+| Reminders | [flutter_local_notifications](https://pub.dev/packages/flutter_local_notifications) (exact alarms, with a fallback to inexact ones when the permission is off) |
 | Google sign-in & Drive | [google_sign_in](https://pub.dev/packages/google_sign_in), [googleapis](https://pub.dev/packages/googleapis) (Drive `appDataFolder`) |
 | PDF reports | [pdf](https://pub.dev/packages/pdf), [printing](https://pub.dev/packages/printing) |
 | Formatting | [intl](https://pub.dev/packages/intl) (`id_ID` dates and Rupiah) |

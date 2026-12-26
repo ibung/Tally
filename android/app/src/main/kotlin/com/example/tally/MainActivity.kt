@@ -2,8 +2,10 @@ package com.example.tally
 
 import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -31,6 +33,15 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "getTimeZoneId" -> result.success(TimeZone.getDefault().id)
                     "getManufacturer" -> result.success(Build.MANUFACTURER)
+                    "openAppInfo" -> {
+                        startActivity(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.fromParts("package", packageName, null),
+                            )
+                        )
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }

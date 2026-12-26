@@ -34,6 +34,12 @@ abstract interface class ReminderService {
 
   Future<void> showTest();
 
+  /// Memasang notifikasi tes satu menit lagi lewat alarm, jalur yang sama dengan pengingat asli.
+  Future<void> scheduleTest();
+
+  /// Membuka info aplikasi di pengaturan HP (di Xiaomi: Autostart dan penghemat baterai).
+  Future<void> openAppInfo();
+
   /// Merek HP yang menahan alarm latar belakang sampai Autostart diizinkan.
   Future<bool> isXiaomiDevice();
 }
@@ -54,6 +60,10 @@ class NoopReminderService implements ReminderService {
   @override
   Future<void> showTest() async {}
   @override
+  Future<void> scheduleTest() async {}
+  @override
+  Future<void> openAppInfo() async {}
+  @override
   Future<bool> isXiaomiDevice() async => false;
 }
 
@@ -66,6 +76,7 @@ class LocalReminderService implements ReminderService {
   // Satu id per jam per hari: _baseId + slot * 10 + weekday (1..7).
   static const _baseId = 7300;
   static const _testId = 7399;
+  static const _scheduledTestId = 7400;
 
   static const _details = NotificationDetails(
     android: AndroidNotificationDetails(
@@ -135,6 +146,7 @@ class LocalReminderService implements ReminderService {
     if (plan.isNotEmpty) {
       // Zona waktu dibaca ulang tiap kali supaya pindah zona ikut terpakai.
       final location = await _deviceLocation();
+      final mode = await _scheduleMode();
       for (final reminder in plan) {
         final at = reminder.firstFire;
         await _plugin.zonedSchedule(
@@ -145,7 +157,7 @@ class LocalReminderService implements ReminderService {
               ? tz.TZDateTime.from(at, tz.UTC)
               : tz.TZDateTime(location, at.year, at.month, at.day, at.hour, at.minute),
           notificationDetails: _details,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          androidScheduleMode: mode,
           matchDateTimeComponents:
               reminder.repeatsWeekly ? DateTimeComponents.dayOfWeekAndTime : null,
         );
@@ -171,6 +183,30 @@ class LocalReminderService implements ReminderService {
       notificationDetails: _details,
     );
   }
+
+  @override
+  Future<void> scheduleTest() async {
+    await _plugin.zonedSchedule(
+      id: _scheduledTestId,
+      title: 'Jadwal Tally jalan',
+      body: 'Pengingatmu bakal muncul tepat di jamnya.',
+      scheduledDate: tz.TZDateTime.now(tz.UTC).add(const Duration(minutes: 1)),
+      notificationDetails: _details,
+      androidScheduleMode: await _scheduleMode(),
+    );
+  }
+
+  @override
+  Future<void> openAppInfo() => _device.invokeMethod<void>('openAppInfo');
+
+  /// Alarm presisi, atau alarm biasa kalau izinnya dicabut (hanya bisa di Android 12).
+  ///
+  /// Alarm biasa boleh ditunda sistem. Kalau aplikasi dibuka saat alarmnya masih tertunda,
+  /// penjadwalan ulang menganggap jamnya sudah lewat dan pengingat hari itu hilang.
+  Future<AndroidScheduleMode> _scheduleMode() async =>
+      await _android.canScheduleExactNotifications() ?? false
+          ? AndroidScheduleMode.exactAllowWhileIdle
+          : AndroidScheduleMode.inexactAllowWhileIdle;
 
   @override
   Future<bool> isXiaomiDevice() async {

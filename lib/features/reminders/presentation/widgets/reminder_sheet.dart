@@ -31,7 +31,9 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
   bool _blocked = false;
 
   bool _isXiaomi = false;
-  bool _testSent = false;
+
+  /// Keterangan setelah salah satu tes dikirim.
+  String? _testMessage;
   String? _error;
 
   @override
@@ -74,7 +76,7 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
     HapticFeedback.lightImpact();
     setState(() {
       _busy = true;
-      _testSent = false;
+      _testMessage = null;
       _error = null;
     });
     final applied = await ref.read(reminderSettingsProvider.notifier).setEnabled(enabled);
@@ -86,17 +88,22 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
     });
   }
 
-  Future<void> _sendTest() async {
+  Future<void> _sendTest({required bool scheduled}) async {
+    final service = ref.read(reminderServiceProvider);
     var sent = false;
     try {
-      await ref.read(reminderServiceProvider).showTest();
+      await (scheduled ? service.scheduleTest() : service.showTest());
       sent = true;
     } catch (e) {
       debugPrint('Notifikasi tes gagal: $e');
     }
     if (!mounted) return;
     setState(() {
-      _testSent = sent;
+      _testMessage = !sent
+          ? null
+          : scheduled
+              ? 'Tes terpasang. Tutup Tally dan tunggu satu menit, notifikasinya harus muncul.'
+              : 'Notifikasi tes dikirim. Cek panel notifikasi, ya.';
       _error = sent ? null : 'Notifikasi tes gagal dikirim. Coba lagi sebentar.';
     });
   }
@@ -163,6 +170,7 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
     final settings = ref.watch(reminderSettingsProvider);
     final notifier = ref.read(reminderSettingsProvider.notifier);
     final blocked = settings.enabled && _blocked;
+    final canTest = settings.enabled && !blocked;
 
     return SheetFrame(
       title: 'Pengingat mencatat',
@@ -172,17 +180,19 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (_testSent) ...[
-            Semantics(
-              liveRegion: true,
-              child: _caption('Notifikasi tes dikirim. Cek panel notifikasi, ya.'),
-            ),
+          if (_testMessage case final message?) ...[
+            Semantics(liveRegion: true, child: _caption(message)),
             const SizedBox(height: 10),
           ],
           ElevatedButton.icon(
-            onPressed: settings.enabled && !blocked ? _sendTest : null,
+            onPressed: canTest ? () => _sendTest(scheduled: false) : null,
             icon: const Icon(Icons.notifications_active_rounded, size: 20),
             label: const Text('Tes notifikasi'),
+          ),
+          TextButton.icon(
+            onPressed: canTest ? () => _sendTest(scheduled: true) : null,
+            icon: const Icon(Icons.timer_outlined, size: 20),
+            label: const Text('Tes jadwal 1 menit lagi'),
           ),
         ],
       ),
@@ -257,15 +267,18 @@ class _ReminderSheetState extends ConsumerState<ReminderSheet> {
           _hint(
             _isXiaomi ? Icons.rocket_launch_rounded : Icons.battery_saver_rounded,
             _isXiaomi
-                ? 'Di HP Xiaomi, Redmi, dan POCO, pengingat bisa tertahan sistem. Buka info '
-                    'aplikasi Tally di Pengaturan, lalu nyalakan Autostart (Mulai otomatis).'
+                ? 'Di HP Xiaomi, Redmi, dan POCO, pengingat ditahan sistem kalau belum diizinkan. '
+                    'Buka info aplikasi, nyalakan Autostart (Mulai otomatis), lalu pilih '
+                    'Penghemat baterai: Tanpa pembatasan.'
                 : 'Pengingat nggak muncul? Izinkan Tally berjalan di latar belakang lewat '
-                    'pengaturan baterai HP.',
+                    'pengaturan baterai di info aplikasi.',
           ),
-          const SizedBox(height: 8),
-          _hint(
-            Icons.schedule_rounded,
-            'Demi hemat baterai, pengingat bisa muncul agak lewat dari jamnya.',
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () => ref.read(reminderServiceProvider).openAppInfo(),
+              child: const Text('Buka info aplikasi'),
+            ),
           ),
         ],
       ),

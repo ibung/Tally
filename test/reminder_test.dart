@@ -38,6 +38,8 @@ class FakeReminderService implements ReminderService {
   int permissionRequests = 0;
   int settingsOpened = 0;
   int testsShown = 0;
+  int testsScheduled = 0;
+  int appInfoOpened = 0;
   VoidCallback? onTap;
 
   /// Riwayat jadwal yang dipasang, terbaru di akhir.
@@ -72,6 +74,12 @@ class FakeReminderService implements ReminderService {
 
   @override
   Future<void> showTest() async => testsShown++;
+
+  @override
+  Future<void> scheduleTest() async => testsScheduled++;
+
+  @override
+  Future<void> openAppInfo() async => appInfoOpened++;
 
   @override
   Future<bool> isXiaomiDevice() async => xiaomi;
@@ -510,6 +518,11 @@ void main() {
       await tapVisible(tester, testButton);
       expect(service.testsShown, 1);
       expect(find.textContaining('Notifikasi tes dikirim'), findsOneWidget);
+
+      await tapVisible(tester, find.text('Tes jadwal 1 menit lagi'));
+      expect(service.testsScheduled, 1);
+      expect(find.textContaining('tunggu satu menit'), findsOneWidget);
+      expect(find.textContaining('Notifikasi tes dikirim'), findsNothing);
     });
 
     testWidgets('izin ditolak: saklar kembali mati dan sheet menjelaskan', (tester) async {
@@ -613,6 +626,8 @@ void main() {
     testWidgets('petunjuk Autostart hanya di HP Xiaomi', (tester) async {
       await openSheet(tester, FakeReminderService(xiaomi: true));
       expect(find.textContaining('Autostart'), findsOneWidget);
+      await tapVisible(tester, find.text('Buka info aplikasi'));
+      expect(service.appInfoOpened, 1);
       await tester.pumpWidget(const SizedBox());
       await openSheet(tester, FakeReminderService());
       expect(find.textContaining('Autostart'), findsNothing);
