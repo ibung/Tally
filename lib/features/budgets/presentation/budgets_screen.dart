@@ -264,7 +264,7 @@ class _StatusTab extends StatelessWidget {
                     fontSize: 17,
                     fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                     letterSpacing: -0.3,
-                    color: selected ? AppTheme.textPrimary(context) : AppTheme.textMuted(context),
+                    color: selected ? AppTheme.textPrimary(context) : AppTheme.textSecondary(context),
                   ),
               child: Text(label),
             ),
