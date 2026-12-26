@@ -11,6 +11,8 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:tally/app.dart';
 import 'package:tally/core/database/database_helper.dart';
 
+import '../support/pump_until_done.dart';
+
 late Directory _tmp;
 
 Future<void> _settle(WidgetTester t, [int ms = 300]) async {
@@ -35,10 +37,10 @@ void bbTest(String name, Future<void> Function(WidgetTester t) body) {
     } finally {
       await t.pumpWidget(const SizedBox());
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 300)));
-      await t.runAsync(() => DatabaseHelper.instance.closeDatabase());
+      await pumpUntilDone(t, () => DatabaseHelper.instance.closeDatabase());
       await t.pump(const Duration(seconds: 11));
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 }
 
 Future<void> _launch(WidgetTester t) async {

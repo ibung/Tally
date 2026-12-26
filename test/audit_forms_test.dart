@@ -37,6 +37,8 @@ import 'package:tally/shared/repositories/transaction_repository.dart';
 import 'package:tally/shared/repositories/wallet_repository.dart';
 import 'package:tally/shared/widgets/transaction_detail_dialog.dart';
 
+import 'support/pump_until_done.dart';
+
 late Directory _tmp;
 
 String _d(DateTime d) => DateFormatter.toLocalDate(d);
@@ -82,32 +84,14 @@ void auditTest(String name, Future<void> Function(WidgetTester t) body) {
     } finally {
       await t.pumpWidget(const SizedBox());
       await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-      await real(t, () => DatabaseHelper.instance.closeDatabase());
+      await pumpUntilDone(t, () => DatabaseHelper.instance.closeDatabase());
       await t.pump(const Duration(seconds: 11));
     }
   });
 }
 
-/// Menjalankan [f] di zona asli sambil terus memompa: operasi database milik aplikasi yang
-/// masih berjalan di zona palsu memegang kunci database, jadi harus ikut diselesaikan.
-Future<T> real<T>(WidgetTester t, Future<T> Function() f) async {
-  Future<T>? result;
-  var done = false;
-  await t.runAsync(() async {
-    result = f().whenComplete(() => done = true);
-    result!.ignore();
-  });
-  for (var i = 0; !done && i < 200; i++) {
-    await settle(t, 1);
-  }
-  if (!done) fail('operasi database tidak selesai');
-  late T out;
-  await t.runAsync(() async => out = await result!);
-  return out;
-}
-
 Future<T> db<T>(WidgetTester t, Future<T> Function(Database db) f) =>
-    real(t, () async => f(await DatabaseHelper.instance.database));
+    pumpUntilDone(t, () async => f(await DatabaseHelper.instance.database));
 
 const _ts = '2026-01-01T08:00:00.000';
 
@@ -203,7 +187,7 @@ Future<List<Map<String, Object?>>> allTx(WidgetTester t) =>
     db(t, (db) => db.query('transactions', orderBy: 'created_at'));
 
 Future<int> balance(WidgetTester t, String wallet) async {
-  return real(t, () => WalletRepository().getWalletBalance(wallet));
+  return pumpUntilDone(t, () => WalletRepository().getWalletBalance(wallet));
 }
 
 void phone(WidgetTester t, {Size size = const Size(360, 640), double scale = 1, double navBar = 0}) {
@@ -839,10 +823,10 @@ void main() {
       final c = await host(t, (c) => TransactionFormSheet.show(c));
       await choose(t, 'BCA', 'Tunai');
       final errs = await collectErrors(t, () async {
-        await real(t, () => c.read(walletsProvider.notifier).toggleArchive('Tunai', true));
+        await pumpUntilDone(t, () => c.read(walletsProvider.notifier).toggleArchive('Tunai', true));
         await settle(t);
         expect(find.text('Tunai (arsip)').hitTestable(), findsOneWidget);
-        await real(t, () => c.read(walletsProvider.notifier).deleteWallet('Tunai'));
+        await pumpUntilDone(t, () => c.read(walletsProvider.notifier).deleteWallet('Tunai'));
         await settle(t);
       });
       expect(t.takeException(), isNull);

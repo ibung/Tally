@@ -16,6 +16,8 @@ import 'package:tally/app.dart';
 import 'package:tally/core/database/database_helper.dart';
 import 'package:tally/features/sync/presentation/providers/sync_providers.dart';
 
+import '../test/support/pump_until_done.dart';
+
 const outDir = String.fromEnvironment('OUT');
 const mode = String.fromEnvironment('MODE', defaultValue: 'both');
 const small = bool.fromEnvironment('SMALL');
@@ -246,7 +248,7 @@ void main() {
         debugDisableShadows = true;
         await t.pumpWidget(const SizedBox());
         await settle(t);
-        await t.runAsync(() => DatabaseHelper.instance.closeDatabase());
+        await pumpUntilDone(t, () => DatabaseHelper.instance.closeDatabase());
         await t.pump(const Duration(seconds: 11));
       }
     });
