@@ -1,24 +1,23 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tally/core/theme/app_theme.dart';
+import 'package:tally/core/theme/visuals.dart';
 import 'package:tally/core/utils/formatters.dart';
+import 'package:tally/core/utils/rupiah_input_formatter.dart';
 import 'package:tally/features/budgets/presentation/providers/budget_providers.dart';
 import 'package:tally/shared/models/budget_model.dart';
+import 'package:tally/shared/providers/ledger.dart';
+import 'package:tally/shared/providers/today_provider.dart';
+import 'package:tally/shared/providers/visual_providers.dart';
+import 'package:tally/shared/widgets/ui.dart';
 
 class BudgetFormSheet extends ConsumerStatefulWidget {
   final DailyBudgetModel? initialBudget;
 
   const BudgetFormSheet({super.key, this.initialBudget});
 
-  static Future<void> show(BuildContext context, {DailyBudgetModel? budget}) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => BudgetFormSheet(initialBudget: budget),
-    );
-  }
+  static Future<void> show(BuildContext context, {DailyBudgetModel? budget}) =>
+      showAppSheet<void>(context, builder: (_) => BudgetFormSheet(initialBudget: budget));
 
   @override
   ConsumerState<BudgetFormSheet> createState() => _BudgetFormSheetState();
@@ -26,636 +25,260 @@ class BudgetFormSheet extends ConsumerStatefulWidget {
 
 class _BudgetFormSheetState extends ConsumerState<BudgetFormSheet> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _nameController;
-  late final TextEditingController _limitController;
-  late BudgetPeriod _selectedPeriod;
-  late DateTime _startDate;
-  DateTime? _endDate;
+  late final TextEditingController _name;
+  late final TextEditingController _limit;
+  late BudgetPeriod _period;
+  late DateTime _dailyStart;
   bool _isLoading = false;
+  String? _error;
 
-  static const _dailySuggestions = [
-    'Makan',
-    'Kopi & Jajan',
-    'Transportasi',
-    'Bensin',
-    'Belanja Harian',
-  ];
+  static const _suggestions = {
+    BudgetPeriod.daily: [
+      'Makan',
+      'Kopi & Jajan',
+      'Transportasi',
+      'Bensin',
+      'Belanja Harian',
+    ],
+    BudgetPeriod.monthly: [
+      'Biaya Hidup Bulanan',
+      'Belanja Bulanan',
+      'Kuota Bulanan',
+      'Tagihan & Langganan',
+    ],
+  };
 
-  static const _monthlySuggestions = [
-    'Biaya Hidup Bulanan',
-    'Belanja Bulanan',
-    'Kuota Bulanan',
-    'Tagihan & Langganan',
-  ];
+  bool get _isDaily => _period == BudgetPeriod.daily;
 
   @override
   void initState() {
     super.initState();
     final budget = widget.initialBudget;
-    _nameController = TextEditingController(text: budget?.name ?? '');
-
-    final initialLimit = budget?.dailyLimit ?? 0;
-    _limitController = TextEditingController(
-      text: initialLimit > 0 ? CurrencyFormatter.format(initialLimit) : '',
+    _name = TextEditingController(text: budget?.name);
+    _limit = TextEditingController(
+      text: budget == null || budget.limit <= 0 ? '' : CurrencyFormatter.format(budget.limit),
     );
-
-    _selectedPeriod = budget?.period ?? BudgetPeriod.daily;
-
-    final now = DateTime.now();
-    if (budget != null) {
-      _startDate = DateTime.tryParse(budget.baseStartDate ?? budget.startDate) ?? now;
-      if (budget.endDate != null) {
-        _endDate = DateTime.tryParse(budget.endDate!);
-      } else if (_selectedPeriod == BudgetPeriod.monthly) {
-        _endDate = DateTime(_startDate.year, _startDate.month + 1, 0);
-      }
-    } else {
-      _startDate = now;
-      _applyDefaultDatesForPeriod(_selectedPeriod, preserveStartDate: false);
-    }
-  }
-
-  void _applyDefaultDatesForPeriod(BudgetPeriod period, {bool preserveStartDate = true}) {
-    final now = DateTime.now();
-    if (!preserveStartDate) {
-      if (period == BudgetPeriod.monthly) {
-        // Melacak bulan realtime yang ada saat ini
-        _startDate = DateTime(now.year, now.month, 1);
-      } else {
-        _startDate = now;
-      }
-    }
-
-    if (period == BudgetPeriod.daily) {
-      _endDate = null;
-    } else if (period == BudgetPeriod.monthly) {
-      // Otomatis sampai akhir bulan berjalan
-      _endDate = DateTime(_startDate.year, _startDate.month + 1, 0);
-    }
-  }
-
-  void _onPeriodChanged(BudgetPeriod period) {
-    if (_selectedPeriod == period) return;
-    setState(() {
-      _selectedPeriod = period;
-      _applyDefaultDatesForPeriod(period, preserveStartDate: false);
-    });
-  }
-
-  Future<void> _pickStartDate() async {
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: _startDate,
-      firstDate: DateTime(2020),
-      lastDate: DateTime(2040),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: AppTheme.textPrimary(context),
-              onPrimary: AppTheme.primaryButtonText(context),
-              surface: AppTheme.cardBg(context),
-              onSurface: AppTheme.textPrimary(context),
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
-
-    if (picked != null) {
-      setState(() {
-        _startDate = picked;
-        // Otomatis sesuaikan endDate sesuai periode
-        if (_selectedPeriod == BudgetPeriod.monthly) {
-          _endDate = DateTime(_startDate.year, _startDate.month + 1, 0);
-        }
-      });
-    }
-  }
-
-  Future<void> _pickEndDate() async {
-    final initial = _endDate ?? _startDate;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: initial.isBefore(_startDate) ? _startDate : initial,
-      firstDate: _startDate,
-      lastDate: DateTime(2040),
-      builder: (context, child) {
-        return Theme(
-          data: Theme.of(context).copyWith(
-            colorScheme: ColorScheme.light(
-              primary: AppTheme.textPrimary(context),
-              onPrimary: AppTheme.primaryButtonText(context),
-              surface: AppTheme.cardBg(context),
-              onSurface: AppTheme.textPrimary(context),
-            ),
-          ),
-          child: child!,
-        );
-      },
-    );
-
-    if (picked != null) {
-      setState(() {
-        _endDate = picked;
-      });
-    }
+    _period = budget?.period ?? BudgetPeriod.daily;
+    _dailyStart = switch (budget) {
+      null => ref.read(todayProvider),
+      // Kuota bulanan berlaku sebulan penuh, jadi versi hariannya mulai dari tanggal 1.
+      _ when budget.isMonthly => _firstOfMonth(_startOf(budget)),
+      _ => _startOf(budget),
+    };
   }
 
   @override
   void dispose() {
-    _nameController.dispose();
-    _limitController.dispose();
+    _name.dispose();
+    _limit.dispose();
     super.dispose();
   }
 
-  void _onLimitChanged(String value) {
-    final parsed = CurrencyFormatter.parseInt(value);
-    final formatted = parsed > 0 ? CurrencyFormatter.format(parsed) : '';
-    if (formatted != value) {
-      _limitController.value = TextEditingValue(
-        text: formatted,
-        selection: TextSelection.collapsed(offset: formatted.length),
-      );
-    }
+  DateTime _startOf(DailyBudgetModel budget) =>
+      DateTime.tryParse(budget.baseStartDate ?? budget.startDate) ?? ref.read(todayProvider);
+
+  static DateTime _firstOfMonth(DateTime date) => DateTime(date.year, date.month, 1);
+
+  /// Kuota bulanan mulai tanggal 1 bulan ini. Yang sudah berjalan tidak digeser, supaya rencana
+  /// bulan-bulan lalu tidak hilang.
+  DateTime get _startToSave {
+    if (_isDaily) return _dailyStart;
+    final thisMonth = _firstOfMonth(ref.read(todayProvider));
+    final budget = widget.initialBudget;
+    if (budget == null || budget.isDaily) return thisMonth;
+    final start = _startOf(budget);
+    return start.isAfter(thisMonth) ? thisMonth : start;
   }
 
-  List<String> get _currentSuggestions {
-    switch (_selectedPeriod) {
-      case BudgetPeriod.monthly:
-        return _monthlySuggestions;
-      case BudgetPeriod.daily:
-        return _dailySuggestions;
-    }
-  }
-
-  String get _limitLabel {
-    switch (_selectedPeriod) {
-      case BudgetPeriod.monthly:
-        return 'Batas Maksimal Bulanan (Rp)';
-      case BudgetPeriod.daily:
-        return 'Batas Maksimal per Hari (Rp)';
-    }
-  }
-
-  String get _periodInfoText {
-    switch (_selectedPeriod) {
-      case BudgetPeriod.monthly:
-        return 'Kuota ini melacak pengeluaran dari bulan realtime atau rentang tanggal yang dipilih.';
-      case BudgetPeriod.daily:
-        return 'Kuota ini dihitung per hari tanpa rollover. Penggunaan akan otomatis direset setiap hari.';
-    }
+  Future<void> _pickDailyStart() async {
+    final today = ref.read(todayProvider);
+    final first = DateTime(2020);
+    final last = DateTime(today.year + 1, 12, 31);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _dailyStart,
+      firstDate: _dailyStart.isBefore(first) ? _dailyStart : first,
+      lastDate: _dailyStart.isAfter(last) ? _dailyStart : last,
+    );
+    if (picked != null && mounted) setState(() => _dailyStart = picked);
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_isLoading || !_formKey.currentState!.validate()) return;
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
 
-    setState(() => _isLoading = true);
-    final name = _nameController.text.trim();
-    final limit = CurrencyFormatter.parseInt(_limitController.text);
-    final startDateStr = DateFormatter.toLocalDate(_startDate);
-    final endDateStr = _endDate != null ? DateFormatter.toLocalDate(_endDate!) : null;
-
+    final notifier = ref.read(budgetsProvider.notifier);
+    final id = widget.initialBudget?.id;
+    final name = _name.text.trim();
+    final limit = CurrencyFormatter.parseInt(_limit.text);
+    final start = DateFormatter.toLocalDate(_startToSave);
     try {
-      if (widget.initialBudget != null) {
-        await ref.read(budgetsProvider.notifier).updateBudget(
-              id: widget.initialBudget!.id,
-              name: name,
-              dailyLimit: limit,
-              period: _selectedPeriod,
-              startDate: startDateStr,
-              endDate: endDateStr,
-            );
+      if (id == null) {
+        await notifier.createBudget(name: name, dailyLimit: limit, period: _period, startDate: start);
       } else {
-        await ref.read(budgetsProvider.notifier).createBudget(
-              name: name,
-              dailyLimit: limit,
-              period: _selectedPeriod,
-              startDate: startDateStr,
-              endDate: endDateStr,
-            );
-      }
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Terjadi kesalahan: $e')),
+        await notifier.updateBudget(
+          id: id,
+          name: name,
+          dailyLimit: limit,
+          period: _period,
+          startDate: start,
         );
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = e is LedgerException ? e.message : 'Gagal menyimpan. Coba lagi.';
+      });
+      return;
     }
+    // _isLoading tetap true: tombol masih bisa diketuk selama lembar bergerak menutup.
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isEdit = widget.initialBudget != null;
-    final screenHeight = MediaQuery.of(context).size.height;
-    final topPadding = MediaQuery.of(context).padding.top;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    final budget = widget.initialBudget;
 
-    // Batasi tinggi sheet agar bulanan konsisten dengan harian (tidak mencot ke atas layar)
-    final maxSheetHeight = screenHeight * 0.70;
-    final calculatedMaxHeight = bottomInset > 0
-        ? (screenHeight - topPadding - 16)
-        : maxSheetHeight;
-
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: calculatedMaxHeight,
-      ),
-      padding: EdgeInsets.only(
-        top: 20,
-        left: 20,
-        right: 20,
-        bottom: bottomInset + 20,
-      ),
-      decoration: BoxDecoration(
-        color: AppTheme.cardBg(context),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          physics: const BouncingScrollPhysics(),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Handle drag indicator
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppTheme.border(context),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+    return Form(
+      key: _formKey,
+      child: SheetFrame(
+        title: budget == null ? 'Tambah Kuota' : 'Edit Kuota',
+        icon: budget == null ? Icons.pie_chart_rounded : Visuals.budget(budget.name).icon,
+        color: budget == null
+            ? null
+            : ref.watch(budgetSwatchesProvider).colorOf(context, budget.id),
+        error: _error,
+        footer: SubmitButton(
+          label: budget == null ? 'Buat Kuota' : 'Simpan Perubahan',
+          loading: _isLoading,
+          onPressed: _submit,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SegmentedTabs<BudgetPeriod>(
+              items: const [
+                (value: BudgetPeriod.daily, label: 'Harian', icon: Icons.today_rounded, color: null),
+                (
+                  value: BudgetPeriod.monthly,
+                  label: 'Bulanan',
+                  icon: Icons.calendar_month_rounded,
+                  color: null,
                 ),
-              ),
-              const SizedBox(height: 16),
-
-              // Title
-              Text(
-                isEdit ? 'Edit Kuota' : 'Tambah Kuota Baru',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.textPrimary(context),
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 18),
-
-              // Pilihan Periode Kuota (Harian, Bulanan)
-              Text(
-                'Periode Kuota',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppTheme.chipBg(context),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.border(context)),
-                ),
-                child: Row(
-                  children: BudgetPeriod.values.map((period) {
-                    final isSelected = _selectedPeriod == period;
-                    return Expanded(
-                      child: GestureDetector(
-                        behavior: HitTestBehavior.opaque,
-                        onTap: () => _onPeriodChanged(period),
-                        child: AnimatedContainer(
-                          duration: const Duration(milliseconds: 160),
-                          padding: const EdgeInsets.symmetric(vertical: 9),
-                          decoration: BoxDecoration(
-                            color: isSelected ? AppTheme.cardBg(context) : Colors.transparent,
-                            borderRadius: BorderRadius.circular(9),
-                            boxShadow: isSelected
-                                ? [
-                                    BoxShadow(
-                                      color: AppTheme.isDark(context)
-                                          ? const Color(0x30000000)
-                                          : const Color(0x0A000000),
-                                      blurRadius: 4,
-                                      offset: const Offset(0, 1),
-                                    ),
-                                  ]
-                                : null,
-                          ),
-                          child: Center(
-                            child: Text(
-                              period.label,
-                              style: TextStyle(
-                                fontSize: 13,
-                                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                                color: isSelected
-                                    ? AppTheme.textPrimary(context)
-                                    : AppTheme.textSecondary(context),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    );
-                  }).toList(),
-                ),
-              ),
-              const SizedBox(height: 18),
-
-              // Nama Kuota
-              Text(
-                'Nama Kuota',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: _nameController,
-                textCapitalization: TextCapitalization.words,
-                decoration: InputDecoration(
-                  hintText: _selectedPeriod == BudgetPeriod.monthly
-                      ? 'Contoh: Biaya Hidup Bulanan, Kuota Belanja'
-                      : 'Contoh: Makan Siang, Kopi, Jajan',
-                ),
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) {
-                    return 'Nama kuota tidak boleh kosong';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 10),
-
-              // Saran Nama Kuota
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                children: _currentSuggestions.map((suggestion) {
-                  return InkWell(
-                    onTap: () => setState(() => _nameController.text = suggestion),
-                    borderRadius: BorderRadius.circular(8),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: AppTheme.subtleBg(context),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: AppTheme.border(context)),
-                      ),
-                      child: Text(
-                        suggestion,
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                          color: AppTheme.textSecondary(context),
-                        ),
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 18),
-
-              // Pilihan Tanggal & Sampai Tanggal (untuk Bulanan)
-              if (_selectedPeriod != BudgetPeriod.daily) ...[
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      'Rentang Tanggal',
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textPrimary(context),
-                      ),
-                    ),
-                    Text(
-                      'Realtime Bulan',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        color: AppTheme.textSecondary(context),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    // Mulai Tanggal
-                    Expanded(
-                      child: InkWell(
-                        onTap: _pickStartDate,
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: AppTheme.subtleBg(context),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppTheme.border(context)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Mulai Tanggal',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w500,
-                                  color: AppTheme.textSecondary(context),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  Icon(
-                                    Icons.calendar_today_rounded,
-                                    size: 14,
-                                    color: AppTheme.textPrimary(context),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      DateFormatter.formatDate(_startDate),
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.textPrimary(context),
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-
-                    // Sampai Tanggal
-                    Expanded(
-                      child: InkWell(
-                        onTap: _pickEndDate,
-                        borderRadius: BorderRadius.circular(12),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: AppTheme.subtleBg(context),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: AppTheme.border(context)),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Sampai Tanggal',
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w500,
-                                  color: AppTheme.textSecondary(context),
-                                ),
-                              ),
-                              const SizedBox(height: 4),
-                              Row(
-                                children: [
-                                  Icon(
-                                    Icons.event_available_rounded,
-                                    size: 14,
-                                    color: AppTheme.textPrimary(context),
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Expanded(
-                                    child: Text(
-                                      _endDate != null
-                                          ? DateFormatter.formatDate(_endDate!)
-                                          : 'Pilih Tanggal',
-                                      style: TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.textPrimary(context),
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  'Secara realtime melacak bulan berjalan, atau sesuaikan tanggal bila siklus gajian berbeda.',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: AppTheme.textSecondary(context),
-                  ),
-                ),
-                const SizedBox(height: 18),
               ],
-
-              // Batas Maksimal (Rp)
-              Text(
-                _limitLabel,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
+              value: _period,
+              onChanged: (p) => setState(() => _period = p),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _isDaily
+                  ? 'Batasnya berlaku per hari. Sisa hari ini tidak menambah jatah besok.'
+                  : 'Dihitung dari tanggal 1 sampai akhir bulan, lalu mulai lagi dari nol.',
+              style: TextStyle(
+                fontSize: 12.5,
+                height: 1.4,
+                color: AppTheme.textSecondary(context),
               ),
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: _limitController,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                onChanged: _onLimitChanged,
-                decoration: InputDecoration(
-                  hintText: _selectedPeriod == BudgetPeriod.monthly
-                      ? 'Rp 2.500.000'
-                      : 'Rp 50.000',
-                ),
-                validator: (val) {
-                  final amount = CurrencyFormatter.parseInt(val ?? '');
-                  if (amount <= 0) {
-                    return 'Batas kuota harus lebih besar dari 0';
-                  }
-                  return null;
-                },
+            ),
+            const SizedBox(height: 20),
+            const FieldLabel('Nama kuota'),
+            TextFormField(
+              controller: _name,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              decoration: InputDecoration(
+                hintText: _isDaily ? 'Contoh: Makan siang' : 'Contoh: Kos',
               ),
-              const SizedBox(height: 16),
-
-              // Info Box Penjelasan Periode
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: AppTheme.subtleBg(context),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.border(context)),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Icon(
-                      Icons.info_outline_rounded,
-                      size: 16,
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? 'Nama kuota tidak boleh kosong' : null,
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final s in _suggestions[_period]!)
+                  ActionChip(
+                    avatar: Icon(Visuals.budget(s).icon, color: AppTheme.accent(context)),
+                    label: Text(s),
+                    labelStyle: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
                       color: AppTheme.textSecondary(context),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        _periodInfoText,
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: AppTheme.textSecondary(context),
-                          height: 1.4,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+                    backgroundColor: AppTheme.subtleBg(context),
+                    side: BorderSide.none,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    onPressed: () => _name.text = s,
+                  ),
+              ],
+            ),
+            const SizedBox(height: 16),
+            FieldLabel(_isDaily ? 'Batas per hari' : 'Batas per bulan'),
+            TextFormField(
+              controller: _limit,
+              keyboardType: TextInputType.number,
+              inputFormatters: const [RupiahInputFormatter()],
+              style: AppTheme.amount(18, AppTheme.textPrimary(context)),
+              decoration: InputDecoration(hintText: _isDaily ? 'Rp 50.000' : 'Rp 2.500.000'),
+              validator: (v) => CurrencyFormatter.parseInt(v ?? '') <= 0
+                  ? 'Batas kuota harus lebih besar dari 0'
+                  : null,
+            ),
+            // Kuota bulanan selalu mengikuti bulan kalender, jadi tidak punya tanggal mulai.
+            if (_isDaily) ...[
+              const SizedBox(height: 20),
+              const FieldLabel(
+                'Mulai dihitung',
+                hint: 'Rencana bulan pertama = batas per hari x jumlah hari sejak tanggal ini.',
               ),
-              const SizedBox(height: 24),
-
-              // Tombol Simpan
-              ElevatedButton(
-                onPressed: _isLoading ? null : _submit,
-                child: _isLoading
-                    ? SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppTheme.primaryButtonText(context),
-                        ),
-                      )
-                    : Text(
-                        isEdit ? 'Simpan Perubahan' : 'Buat Kuota',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-              ),
+              _DateField(date: _dailyStart, onTap: _isLoading ? null : _pickDailyStart),
             ],
-          ),
+          ],
         ),
       ),
     );
   }
+}
+
+class _DateField extends StatelessWidget {
+  final DateTime date;
+  final VoidCallback? onTap;
+
+  const _DateField({required this.date, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+        button: true,
+        child: Material(
+          color: AppTheme.subtleBg(context),
+          borderRadius: BorderRadius.circular(16),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Icon(Icons.calendar_today_rounded, size: 18, color: AppTheme.accent(context)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      DateFormatter.formatDate(date),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textPrimary(context),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
 }
