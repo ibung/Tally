@@ -452,21 +452,26 @@ class SectionHeader extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Row(
         children: [
-          Flexible(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                letterSpacing: -0.3,
-                color: AppTheme.textPrimary(context),
-              ),
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: AppTheme.textPrimary(context),
+                    ),
+                  ),
+                ),
+                if (badge != null) ...[const SizedBox(width: 8), badge!],
+              ],
             ),
           ),
-          if (badge != null) ...[const SizedBox(width: 8), badge!],
-          const Spacer(),
           if (trailing != null) trailing!,
         ],
       );
@@ -735,8 +740,8 @@ Future<bool> confirmDialog(
     builder: (ctx) {
       final color = destructive ? AppTheme.error(ctx) : AppTheme.accent(ctx);
       return AlertDialog(
-      // Pesan panjang di teks besar harus tetap terbaca utuh.
-      scrollable: true,
+        // Pesan panjang di teks besar harus tetap terbaca utuh.
+        scrollable: true,
         title: Text(title),
         content: Text(message),
         actions: [

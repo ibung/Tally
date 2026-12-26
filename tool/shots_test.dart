@@ -229,7 +229,30 @@ Future<void> categorySteps(WidgetTester t) async {
   await shot(t, 'kategori_konfirmasi_arsip');
 }
 
+Future<void> reportSteps(WidgetTester t) async {
+  await t.tap(find.byTooltip('Laporan'));
+  await shot(t, 'laporan');
+  await scroll(t, 500);
+  await shot(t, 'laporan_bawah');
+  await scroll(t, 1500);
+  await shot(t, 'laporan_kategori');
+  await t.pageBack();
+  await settle(t);
+  await t.tap(find.byTooltip(RegExp('^Pengingat mencatat')));
+  await shot(t, 'pengingat');
+  await closeSheet(t);
+  await t.tap(find.byTooltip(RegExp('^Cadangan & sinkronisasi')));
+  await shot(t, 'sinkron');
+  await t.ensureVisible(find.text('Pulihkan dari cadangan'));
+  await settle(t);
+  await tap(t, 'Pulihkan dari cadangan');
+  await shot(t, 'sinkron_pulihkan');
+  await tap(t, 'Batal');
+  await closeSheet(t);
+}
+
 Future<void> steps(WidgetTester t) async {
+  await reportSteps(t);
   await shot(t, 'beranda');
   await scroll(t, 500);
   await shot(t, 'beranda_bawah');
@@ -276,7 +299,7 @@ void main() {
         key: _root,
         child: ProviderScope(
           overrides: [
-            cachedGoogleUserProvider.overrideWith((ref) async => {'email': 'demo@tally.app', 'displayName': 'Demo'}),
+            cachedGoogleUserProvider.overrideWith((ref) async => {'email': 'demo@tally.app', 'name': 'Demo'}),
           ],
           child: const TallyApp(),
         ),

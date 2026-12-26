@@ -72,15 +72,6 @@ class AppTheme {
   static Color tint(BuildContext context, Color color) =>
       color.withValues(alpha: isDark(context) ? 0.18 : 0.11);
 
-  // Nama lama, dipakai layar yang sudah ada
-  static Color primaryButtonBg(BuildContext context) => accent(context);
-  static Color primaryButtonText(BuildContext context) => onAccent(context);
-  static Color chipBg(BuildContext context) => subtleBg(context);
-  static Color inputBg(BuildContext context) => subtleBg(context);
-  static Color borderStrong(BuildContext context) => border(context);
-  static const Color grey800 = Color(0xFF333333);
-  static const Color darkBorderStrong = darkBorder;
-
   static SystemUiOverlayStyle currentSystemUiStyle(BuildContext context) =>
       isDark(context) ? darkSystemUiStyle : systemUiStyle;
 

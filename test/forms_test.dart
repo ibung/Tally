@@ -1,8 +1,4 @@
-// Audit area "forms": form sheet, dialog detail, layar Dompet/Kuota, navigasi.
-// Semua tes memakai SQLite sungguhan (sqflite ffi) dan widget asli.
-//
-// Penamaan: "BUG ..." = gagal hari ini karena cacat yang dilaporkan.
-//           "OK ..."  = dugaan yang sudah diperiksa dan ternyata aman.
+// Form, dialog detail, layar Dompet dan Kuota, dan navigasi: widget asli dengan SQLite sungguhan.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -77,7 +73,7 @@ class SlowTxRepo extends TransactionRepository {
   }
 }
 
-void auditTest(String name, Future<void> Function(WidgetTester t) body) {
+void formTest(String name, Future<void> Function(WidgetTester t) body) {
   testWidgets(name, (t) async {
     try {
       await body(t);
@@ -300,7 +296,7 @@ void main() {
     await initializeDateFormatting('id_ID', null);
   });
 
-  testWidgets('OK 0: font asli aplikasi terpakai (ukuran teks realistis)', (t) async {
+  testWidgets('0: font asli aplikasi terpakai (ukuran teks realistis)', (t) async {
     await t.pumpWidget(MaterialApp(
         theme: AppTheme.lightTheme,
         home: const Scaffold(body: Column(children: [Text('iiiiii'), Text('MMMMMM')]))));
@@ -321,7 +317,7 @@ void main() {
 
   // ───────────────────────── DOMPET ─────────────────────────
   group('Form dompet', () {
-    auditTest('BUG W1: ganti nama dompet bersaldo negatif tidak boleh membuat Koreksi Saldo', (t) async {
+    formTest('W1: ganti nama dompet bersaldo negatif tidak boleh membuat Koreksi Saldo', (t) async {
       phone(t);
       await seed(t, wallets: {'Tunai': 0}, txs: [txRow('a', amount: 50000)]);
       final wallet = await loadWallet(t, 'Tunai');
@@ -335,7 +331,7 @@ void main() {
       expect(await balance(t, 'Tunai'), -50000);
     });
 
-    auditTest('OK W1b: ganti nama dompet bersaldo nol / positif tidak membuat koreksi', (t) async {
+    formTest('W1b: ganti nama dompet bersaldo nol / positif tidak membuat koreksi', (t) async {
       phone(t);
       await seed(t, wallets: {'Nol': 0, 'Isi': 75000});
       for (final id in ['Nol', 'Isi']) {
@@ -349,7 +345,7 @@ void main() {
       expect(await allTx(t), isEmpty);
     });
 
-    auditTest('BUG W2: saldo berubah saat form terbuka, simpan nama saja tidak boleh mengoreksi balik', (t) async {
+    formTest('W2: saldo berubah saat form terbuka, simpan nama saja tidak boleh mengoreksi balik', (t) async {
       phone(t);
       await seed(t, wallets: {'Tunai': 100000});
       final wallet = await loadWallet(t, 'Tunai');
@@ -361,7 +357,7 @@ void main() {
       expect(await balance(t, 'Tunai'), 70000);
     });
 
-    auditTest('BUG W3: konfirmasi hapus dompet menyebut transaksi yang ikut terhapus dan nasib transfernya', (t) async {
+    formTest('W3: konfirmasi hapus dompet menyebut transaksi yang ikut terhapus dan nasib transfernya', (t) async {
       phone(t, size: const Size(411, 890));
       await seed(t, wallets: {'BCA': 1000000, 'GoPay': 0}, txs: [
         txRow('tf', type: 'transfer', amount: 400000, src: 'BCA', dst: 'GoPay'),
@@ -389,7 +385,7 @@ void main() {
           reason: 'dialog hanya berkata: "$text"');
     });
 
-    auditTest('BUG W4: setelah dompet dihapus, Beranda tidak boleh masih menampilkan transaksinya', (t) async {
+    formTest('W4: setelah dompet dihapus, Beranda tidak boleh masih menampilkan transaksinya', (t) async {
       phone(t, size: const Size(400, 1600));
       await seed(t, wallets: {'BCA': 1000000, 'GoPay': 500000}, txs: [
         txRow('x', amount: 77000, wallet: 'GoPay', note: 'Makan siang'),
@@ -409,7 +405,7 @@ void main() {
       expect(find.textContaining('77.000'), findsNothing, reason: 'Beranda basi');
     });
 
-    auditTest('BUG W5: setelah dompet dihapus, Riwayat tidak boleh masih menampilkan transaksinya', (t) async {
+    formTest('W5: setelah dompet dihapus, Riwayat tidak boleh masih menampilkan transaksinya', (t) async {
       phone(t, size: const Size(400, 1600));
       await seed(t, wallets: {'BCA': 1000000, 'GoPay': 500000}, txs: [
         txRow('x', amount: 77000, wallet: 'GoPay', note: 'Makan siang'),
@@ -428,7 +424,7 @@ void main() {
       expect(find.textContaining('77.000'), findsNothing, reason: 'Riwayat basi');
     });
 
-    auditTest('BUG W6: ganti nama dompet harus terlihat di Riwayat', (t) async {
+    formTest('W6: ganti nama dompet harus terlihat di Riwayat', (t) async {
       phone(t, size: const Size(400, 1600));
       await seed(t, wallets: {'GoPay': 500000}, txs: [txRow('x', amount: 77000, wallet: 'GoPay')]);
       await launchApp(t);
@@ -447,7 +443,7 @@ void main() {
   });
 
   group('Dompet: lain-lain', () {
-    auditTest('BUG W7: mengarsipkan dompet tidak boleh mengubah Pengeluaran hari ini di Beranda setelah aplikasi dibuka ulang', (t) async {
+    formTest('W7: mengarsipkan dompet tidak boleh mengubah Pengeluaran hari ini di Beranda setelah aplikasi dibuka ulang', (t) async {
       phone(t);
       await seed(t, wallets: {'GoPay': 500000, 'Tunai': 0}, txs: [txRow('x', amount: 77000, wallet: 'GoPay')]);
       final c = await host(t, (c) {});
@@ -468,7 +464,7 @@ void main() {
       expect([before, after, reopened], [77000, 77000, 77000]);
     });
 
-    auditTest('BUG W8: ketuk "Buat Dompet" dua kali beruntun tidak boleh membuat 2 dompet', (t) async {
+    formTest('W8: ketuk "Buat Dompet" dua kali beruntun tidak boleh membuat 2 dompet', (t) async {
       phone(t);
       await seed(t, wallets: {});
       await host(t, (c) => WalletFormSheet.show(c), overrides: [walletRepositoryProvider.overrideWithValue(SlowWalletRepo())]);
@@ -485,7 +481,7 @@ void main() {
 
   // ───────────────────────── TRANSAKSI: SIMPAN ─────────────────────────
   group('Form transaksi: simpan & edit', () {
-    auditTest('BUG T1: Edit lalu pilih "Tanpa Kuota" harus melepas kuota', (t) async {
+    formTest('T1: Edit lalu pilih "Tanpa Kuota" harus melepas kuota', (t) async {
       phone(t);
       await seed(t,
           budgets: [('Kuota Makan', 'daily', 25000, '2026-01-01', true)],
@@ -498,7 +494,7 @@ void main() {
       expect((await txById(t, 'x'))['budget_id'], isNull);
     });
 
-    auditTest('BUG T2: Edit lalu kosongkan catatan harus menghapus catatan', (t) async {
+    formTest('T2: Edit lalu kosongkan catatan harus menghapus catatan', (t) async {
       phone(t);
       await seed(t, txs: [txRow('x', note: 'salah tulis')]);
       final tx = await loadTx(t, 'x');
@@ -510,7 +506,7 @@ void main() {
       expect((await txById(t, 'x'))['note'], isNull);
     });
 
-    auditTest('BUG T3: Pengeluaran diubah jadi Transfer tidak boleh ikut terhapus saat dompet lamanya dihapus', (t) async {
+    formTest('T3: Pengeluaran diubah jadi Transfer tidak boleh ikut terhapus saat dompet lamanya dihapus', (t) async {
       phone(t);
       await seed(t, wallets: {'BCA': 500000, 'GoPay': 0, 'Tunai': 100000}, txs: [
         txRow('x', amount: 50000, wallet: 'Tunai', budget: null),
@@ -530,7 +526,7 @@ void main() {
       expect(await balance(t, 'GoPay'), 50000, reason: 'transfer BCA->GoPay ikut lenyap');
     });
 
-    auditTest('BUG T4: Pengeluaran berkuota/berkategori diubah jadi Transfer: kategori & kuota harus kosong', (t) async {
+    formTest('T4: Pengeluaran berkuota/berkategori diubah jadi Transfer: kategori & kuota harus kosong', (t) async {
       phone(t);
       await seed(t,
           wallets: {'BCA': 500000, 'GoPay': 0},
@@ -547,7 +543,7 @@ void main() {
           {'category': null, 'budget': null, 'wallet': null});
     });
 
-    auditTest('BUG T5: ketuk Simpan dua kali beruntun hanya boleh mencatat 1 transaksi', (t) async {
+    formTest('T5: ketuk Simpan dua kali beruntun hanya boleh mencatat 1 transaksi', (t) async {
       phone(t);
       await seed(t);
       await host(t, (c) => TransactionFormSheet.show(c), overrides: [transactionRepositoryProvider.overrideWithValue(SlowTxRepo())]);
@@ -561,7 +557,7 @@ void main() {
       expect((await allTx(t)).length, 1);
     });
 
-    auditTest('BUG T8: edit koreksi saldo (tanpa kategori) harus bisa disimpan', (t) async {
+    formTest('T8: edit koreksi saldo (tanpa kategori) harus bisa disimpan', (t) async {
       phone(t);
       await seed(t, txs: [txRow('x', type: 'income', category: null, note: 'Koreksi Saldo')]);
       final tx = await loadTx(t, 'x');
@@ -572,7 +568,7 @@ void main() {
       expect((await txById(t, 'x'))['amount'], 30000);
     });
 
-    auditTest('BUG T9: transaksi yang sudah terhapus (sinkron) tidak boleh "tersimpan" diam-diam', (t) async {
+    formTest('T9: transaksi yang sudah terhapus (sinkron) tidak boleh "tersimpan" diam-diam', (t) async {
       phone(t);
       await seed(t, txs: [txRow('x')]);
       final tx = await loadTx(t, 'x');
@@ -584,7 +580,7 @@ void main() {
           reason: 'form harus tetap terbuka dan menjelaskan bahwa tidak ada yang disimpan');
     });
 
-    auditTest('BUG T11: mengetuk tab jenis yang sudah aktif tidak boleh menghapus kategori terpilih', (t) async {
+    formTest('T11: mengetuk tab jenis yang sudah aktif tidak boleh menghapus kategori terpilih', (t) async {
       phone(t);
       await seed(t, txs: [txRow('x')]);
       final tx = await loadTx(t, 'x');
@@ -594,7 +590,7 @@ void main() {
       expect(find.text('Pilih Kategori'), findsNothing);
     });
 
-    auditTest('BUG T12: pindah ke Transfer harus memakai dompet yang tadi dipilih sebagai sumber', (t) async {
+    formTest('T12: pindah ke Transfer harus memakai dompet yang tadi dipilih sebagai sumber', (t) async {
       phone(t);
       await seed(t, wallets: {'BCA': 500000, 'GoPay': 0, 'Tunai': 100000});
       await host(t, (c) => TransactionFormSheet.show(c));
@@ -609,7 +605,7 @@ void main() {
       expect(src.value, 'Tunai');
     });
 
-    auditTest('OK T10: edit tanpa mengubah apa pun mempertahankan jam, dompet, kategori, kuota', (t) async {
+    formTest('T10: edit tanpa mengubah apa pun mempertahankan jam, dompet, kategori, kuota', (t) async {
       phone(t);
       final at = DateTime(2026, 3, 9, 7, 41, 23);
       await seed(t,
@@ -627,7 +623,7 @@ void main() {
 
   // ───────────────────────── TRANSAKSI: CEK SALDO ─────────────────────────
   group('Form transaksi: cek saldo saat edit', () {
-    auditTest('BUG S1: Transfer salah catat, diubah jadi Pengeluaran dari dompet yang sama harus lolos', (t) async {
+    formTest('S1: Transfer salah catat, diubah jadi Pengeluaran dari dompet yang sama harus lolos', (t) async {
       phone(t);
       await seed(t, wallets: {'BCA': 100000, 'GoPay': 0}, txs: [
         txRow('x', type: 'transfer', amount: 100000, src: 'BCA', dst: 'GoPay'),
@@ -640,7 +636,7 @@ void main() {
           reason: 'BCA punya 100.000 sebelum transfer ini, jadi 100.000 seharusnya cukup');
     });
 
-    auditTest('BUG S2: menukar arah transfer tidak boleh membuat dompet minus tanpa peringatan', (t) async {
+    formTest('S2: menukar arah transfer tidak boleh membuat dompet minus tanpa peringatan', (t) async {
       phone(t);
       await seed(t, wallets: {'BCA': 100000, 'GoPay': 0}, txs: [
         txRow('x', type: 'transfer', amount: 100000, src: 'BCA', dst: 'GoPay'),
@@ -656,7 +652,7 @@ void main() {
           reason: 'GoPay awalnya 0, sekarang mengirim 100.000 ke BCA');
     });
 
-    auditTest('BUG S3: Pemasukan diubah jadi Pengeluaran: cek saldo harus mengurangi pemasukan lama', (t) async {
+    formTest('S3: Pemasukan diubah jadi Pengeluaran: cek saldo harus mengurangi pemasukan lama', (t) async {
       phone(t);
       await seed(t, wallets: {'Tunai': 0}, txs: [
         txRow('x', type: 'income', amount: 100000, category: 'Gaji'),
@@ -670,7 +666,7 @@ void main() {
       expect(await balance(t, 'Tunai'), greaterThanOrEqualTo(0));
     });
 
-    auditTest('OK S4: naikkan nominal pengeluaran lama menghitung balik nominal lama', (t) async {
+    formTest('S4: naikkan nominal pengeluaran lama menghitung balik nominal lama', (t) async {
       phone(t);
       await seed(t, wallets: {'Tunai': 100000}, txs: [txRow('x', amount: 90000)]);
       final tx = await loadTx(t, 'x');
@@ -680,7 +676,7 @@ void main() {
       expect(await balance(t, 'Tunai'), 0);
     });
 
-    auditTest('BUG S5: pesan gagal saat Edit dari dialog detail harus terlihat (tidak tertutup sheet)', (t) async {
+    formTest('S5: pesan gagal saat Edit dari dialog detail harus terlihat (tidak tertutup sheet)', (t) async {
       phone(t);
       await seed(t, wallets: {'Tunai': 100000}, txs: [txRow('x', amount: 20000)]);
       await launchApp(t);
@@ -695,7 +691,7 @@ void main() {
       expect((await txById(t, 'x'))['amount'], 20000);
     });
 
-    auditTest('S7: mengganti catatan tetap bisa walau dompetnya sudah minus', (t) async {
+    formTest('S7: mengganti catatan tetap bisa walau dompetnya sudah minus', (t) async {
       phone(t);
       await seed(t, wallets: {'Tunai': 0}, txs: [txRow('x', amount: 20000, note: 'salah tulis')]);
       final tx = await loadTx(t, 'x');
@@ -706,7 +702,7 @@ void main() {
       expect((await txById(t, 'x'))['note'], 'benar');
     });
 
-    auditTest('OK S6: pesan gagal saat Catat dari Beranda terlihat', (t) async {
+    formTest('S6: pesan gagal saat Catat dari Beranda terlihat', (t) async {
       phone(t);
       await seed(t, wallets: {'Tunai': 100000});
       await launchApp(t);
@@ -726,21 +722,21 @@ void main() {
       return t.takeException() ?? (errs.isEmpty ? null : errs.first);
     }
 
-    auditTest('BUG D1: Edit transaksi dengan kategori diarsipkan tidak boleh crash', (t) async {
+    formTest('D1: Edit transaksi dengan kategori diarsipkan tidak boleh crash', (t) async {
       phone(t);
       await seed(t, categories: [('Makan', 'expense'), ('Jajan', 'expense')], txs: [txRow('x')]);
       await db(t, (d) => d.update('categories', {'is_archived': 1}, where: "id='Makan'"));
       expect(await openEdit(t, 'x'), isNull);
     });
 
-    auditTest('BUG D2: Edit transaksi dengan dompet diarsipkan tidak boleh crash', (t) async {
+    formTest('D2: Edit transaksi dengan dompet diarsipkan tidak boleh crash', (t) async {
       phone(t);
       await seed(t, wallets: {'BCA': 100000, 'Tunai': 100000}, archivedWallets: ['Tunai'], txs: [txRow('x')]);
       expect(await openEdit(t, 'x'), isNull);
       expect(find.text('Tunai (arsip)'), findsOneWidget);
     });
 
-    auditTest('BUG D3: Edit transaksi dengan kuota dinonaktifkan tidak boleh crash', (t) async {
+    formTest('D3: Edit transaksi dengan kuota dinonaktifkan tidak boleh crash', (t) async {
       phone(t);
       await seed(t, budgets: [
         ('Kuota Makan', 'daily', 25000, '2026-01-01', false),
@@ -752,7 +748,7 @@ void main() {
       expect(find.text('Kuota Makan (nonaktif)'), findsOneWidget);
     });
 
-    auditTest('BUG D4: Edit transfer dengan dompet diarsipkan tidak boleh crash', (t) async {
+    formTest('D4: Edit transfer dengan dompet diarsipkan tidak boleh crash', (t) async {
       phone(t);
       await seed(t, wallets: {'BCA': 100000, 'GoPay': 0, 'Lama': 0}, archivedWallets: ['Lama'], txs: [
         txRow('x', type: 'transfer', src: 'BCA', dst: 'Lama'),
@@ -760,7 +756,7 @@ void main() {
       expect(await openEdit(t, 'x'), isNull);
     });
 
-    auditTest('BUG D5: kategori ganti jenis (Pengeluaran -> Pemasukan) lalu Edit transaksinya tidak boleh crash', (t) async {
+    formTest('D5: kategori ganti jenis (Pengeluaran -> Pemasukan) lalu Edit transaksinya tidak boleh crash', (t) async {
       phone(t);
       await seed(t, categories: [('Makan', 'expense'), ('Jajan', 'expense')], txs: [txRow('x')]);
       // Aplikasi kini menolak perubahan ini, tetapi data dari versi lama / HP lain bisa memilikinya.
@@ -769,7 +765,7 @@ void main() {
       expect(find.text('Makan'), findsOneWidget, reason: 'kategorinya tetap terpilih');
     });
 
-    auditTest('BUG D6: kuota dihapus, lalu Edit transaksi dari Beranda tidak boleh crash / gagal simpan', (t) async {
+    formTest('D6: kuota dihapus, lalu Edit transaksi dari Beranda tidak boleh crash / gagal simpan', (t) async {
       phone(t, size: const Size(400, 1600));
       await seed(t, budgets: [
         ('Kuota Makan', 'daily', 25000, '2026-01-01', true),
@@ -797,7 +793,7 @@ void main() {
       expect(ex == null && errs.isEmpty && !stale, isTrue, reason: 'stale=$stale ex=$ex errs=$errs');
     });
 
-    auditTest('BUG D7: kuota terakhir dihapus, lalu simpan Edit dari Beranda tidak boleh gagal FOREIGN KEY', (t) async {
+    formTest('D7: kuota terakhir dihapus, lalu simpan Edit dari Beranda tidak boleh gagal FOREIGN KEY', (t) async {
       phone(t, size: const Size(400, 1600));
       await seed(t, budgets: [('Kuota Makan', 'daily', 25000, '2026-01-01', true)], txs: [
         txRow('x', budget: 'Kuota Makan')
@@ -820,7 +816,7 @@ void main() {
       expect((await txById(t, 'x'))['amount'], 30000, reason: 'pesan: $msgs');
     });
 
-    auditTest('BUG D8: dompet terpilih diarsipkan lalu dihapus (sinkron) saat form terbuka tidak boleh crash', (t) async {
+    formTest('D8: dompet terpilih diarsipkan lalu dihapus (sinkron) saat form terbuka tidak boleh crash', (t) async {
       phone(t, size: const Size(400, 900));
       await seed(t, wallets: {'BCA': 100000, 'GoPay': 0, 'Tunai': 100000});
       final c = await host(t, (c) => TransactionFormSheet.show(c));
@@ -837,7 +833,7 @@ void main() {
       expect(find.text('Pilih dompet'), findsOneWidget, reason: 'pilihan menjadi kosong, bukan dompet lain');
     });
 
-    auditTest('BUG D10: kategori dihapus, lalu Edit transaksi dari Beranda tidak boleh crash', (t) async {
+    formTest('D10: kategori dihapus, lalu Edit transaksi dari Beranda tidak boleh crash', (t) async {
       phone(t, size: const Size(400, 1600));
       await seed(t, categories: [('Makan', 'expense'), ('Jajan', 'expense')], txs: [txRow('x')]);
       await launchApp(t);
@@ -854,7 +850,7 @@ void main() {
       expect(errs, isEmpty);
     });
 
-    auditTest('OK D9: satu-satunya kuota dinonaktifkan: edit transaksi mempertahankan kuotanya', (t) async {
+    formTest('D9: satu-satunya kuota dinonaktifkan: edit transaksi mempertahankan kuotanya', (t) async {
       phone(t);
       await seed(t, budgets: [('Kuota Makan', 'daily', 25000, '2026-01-01', false)], txs: [txRow('x', budget: 'Kuota Makan')]);
       expect(await openEdit(t, 'x'), isNull);
@@ -866,7 +862,7 @@ void main() {
 
   // ───────────────────────── TANGGAL & JAM ─────────────────────────
   group('Form transaksi: tanggal', () {
-    auditTest('BUG C1: aplikasi dibuka 3 jam lalu, transaksi baru harus berjam sekarang', (t) async {
+    formTest('C1: aplikasi dibuka 3 jam lalu, transaksi baru harus berjam sekarang', (t) async {
       phone(t);
       await seed(t);
       final opened = DateTime.now().subtract(const Duration(minutes: 3));
@@ -877,7 +873,7 @@ void main() {
           reason: 'jam transaksi = jam aplikasi dibuka ($at)');
     });
 
-    auditTest('BUG C2: aplikasi masih di memori sejak kemarin, transaksi baru harus tercatat hari ini', (t) async {
+    formTest('C2: aplikasi masih di memori sejak kemarin, transaksi baru harus tercatat hari ini', (t) async {
       phone(t);
       await seed(t);
       await launchApp(t, overrides: [todayProvider.overrideWith(_OpenedYesterday.new)]);
@@ -891,7 +887,7 @@ void main() {
       expect((await allTx(t)).single['local_date'], _d(DateTime.now()));
     });
 
-    auditTest('BUG C5: transaksi bertanggal besok tidak boleh mengubah saldo hari ini', (t) async {
+    formTest('C5: transaksi bertanggal besok tidak boleh mengubah saldo hari ini', (t) async {
       phone(t);
       await seed(t, wallets: {'Tunai': 100000});
       final c = await host(t, (c) => TransactionFormSheet.show(c, date: DateTime.now().add(const Duration(days: 1))));
@@ -903,7 +899,7 @@ void main() {
       expect(c.read(totalActiveBalanceProvider), 100000);
     });
 
-    auditTest('BUG C3: pilih tanggal lalu batal di pemilih jam tidak boleh membuang tanggalnya', (t) async {
+    formTest('C3: pilih tanggal lalu batal di pemilih jam tidak boleh membuang tanggalnya', (t) async {
       phone(t);
       await seed(t);
       await host(t, (c) => TransactionFormSheet.show(c, date: DateTime(2026, 12, 25)));
@@ -924,7 +920,7 @@ void main() {
       expect(find.text('10 Des 2026'), findsOneWidget);
     });
 
-    auditTest('C6: tanggal di luar 2020-2035 tetap bisa dibuka di pemilih tanggal', (t) async {
+    formTest('C6: tanggal di luar 2020-2035 tetap bisa dibuka di pemilih tanggal', (t) async {
       phone(t);
       await seed(t);
       for (final (year, limit) in [(2019, 'January 2020'), (2036, 'December 2035')]) {
@@ -938,7 +934,7 @@ void main() {
       }
     });
 
-    auditTest('BUG C4: pemilih tanggal harus berbahasa Indonesia', (t) async {
+    formTest('C4: pemilih tanggal harus berbahasa Indonesia', (t) async {
       phone(t);
       await seed(t);
       await launchApp(t);
@@ -965,7 +961,7 @@ void main() {
 
     String amount(WidgetTester t) => t.widget<TextFormField>(field(0)).controller!.text;
 
-    auditTest('BUG N1: menyisipkan 2 angka di tengah nominal tidak boleh loncat ke akhir', (t) async {
+    formTest('N1: menyisipkan 2 angka di tengah nominal tidak boleh loncat ke akhir', (t) async {
       phone(t);
       await seed(t);
       await host(t, (c) => TransactionFormSheet.show(c));
@@ -985,7 +981,7 @@ void main() {
       expect(CurrencyFormatter.parseInt(ctl.text), 1235000, reason: 'jadi ${ctl.text}, kursor setelah ketikan pertama di $c1/${s1.length}');
     });
 
-    auditTest('BUG N2: tempel "Rp 50.000,00" tidak boleh menjadi 5.000.000', (t) async {
+    formTest('N2: tempel "Rp 50.000,00" tidak boleh menjadi 5.000.000', (t) async {
       phone(t);
       await seed(t);
       await host(t, (c) => TransactionFormSheet.show(c));
@@ -994,7 +990,7 @@ void main() {
       expect(CurrencyFormatter.parseInt(amount(t)), 50000);
     });
 
-    auditTest('BUG N3: angka ke-20 tidak boleh mengosongkan kolom', (t) async {
+    formTest('N3: angka ke-20 tidak boleh mengosongkan kolom', (t) async {
       phone(t);
       await seed(t);
       await host(t, (c) => TransactionFormSheet.show(c));
@@ -1005,7 +1001,7 @@ void main() {
       expect(amount(t), isNotEmpty);
     });
 
-    auditTest('BUG N4: dua pemasukan raksasa tidak boleh membuat semua dompet gagal dimuat', (t) async {
+    formTest('N4: dua pemasukan raksasa tidak boleh membuat semua dompet gagal dimuat', (t) async {
       phone(t);
       await seed(t, wallets: {'Tunai': 0});
       final c = await host(t, (c) => TransactionFormSheet.show(c));
@@ -1024,7 +1020,7 @@ void main() {
       expect(w.hasError, isFalse, reason: '${w.error}');
     });
 
-    auditTest('OK N5: nol di depan dibuang, nominal 0 ditolak', (t) async {
+    formTest('N5: nol di depan dibuang, nominal 0 ditolak', (t) async {
       phone(t);
       await seed(t);
       await host(t, (c) => TransactionFormSheet.show(c));
@@ -1043,7 +1039,7 @@ void main() {
 
   // ───────────────────────── KUOTA ─────────────────────────
   group('Kuota', () {
-    auditTest('BUG K1: buka Edit pengeluaran berkuota tanpa mengubah apa pun tidak boleh memperingatkan "melebihi"', (t) async {
+    formTest('K1: buka Edit pengeluaran berkuota tanpa mengubah apa pun tidak boleh memperingatkan "melebihi"', (t) async {
       phone(t);
       await seed(t, budgets: [('Kuota Makan', 'daily', 25000, '2026-01-01', true)], txs: [txRow('x', budget: 'Kuota Makan')]);
       final tx = await loadTx(t, 'x');
@@ -1052,7 +1048,7 @@ void main() {
           reason: '20.000 dari batas 25.000: tidak melebihi');
     });
 
-    auditTest('BUG K2: tanggal transaksi lain hari, sisa kuota harus milik tanggal itu', (t) async {
+    formTest('K2: tanggal transaksi lain hari, sisa kuota harus milik tanggal itu', (t) async {
       phone(t);
       await seed(t, budgets: [('Kuota Makan', 'daily', 25000, '2026-01-01', true)], txs: [txRow('x', amount: 25000, budget: 'Kuota Makan')]);
       // hari ini habis; mencatat untuk kemarin yang masih utuh 25.000
@@ -1062,7 +1058,7 @@ void main() {
       expect(find.textContaining('Nominal ini melebihi sisa kuota'), findsNothing);
     });
 
-    auditTest('BUG K3: ubah Harian -> Bulanan: tanggal mulai di form harus benar-benar tersimpan', (t) async {
+    formTest('K3: ubah Harian -> Bulanan: tanggal mulai di form harus benar-benar tersimpan', (t) async {
       phone(t);
       final now = DateTime.now();
       final start = _d(DateTime(now.year, now.month - 1, 10));
@@ -1080,7 +1076,7 @@ void main() {
       expect(row.single['start_date'], _d(first));
     });
 
-    auditTest('BUG K4: kuota bulanan bekas harian harus bersiklus tanggal 1 s/d akhir bulan', (t) async {
+    formTest('K4: kuota bulanan bekas harian harus bersiklus tanggal 1 s/d akhir bulan', (t) async {
       phone(t);
       final now = DateTime.now();
       final start = _d(DateTime(now.year, now.month - 1, 10));
@@ -1099,7 +1095,7 @@ void main() {
           reason: 'kartu kuota vs ringkasan bulan');
     });
 
-    auditTest('OK K5: hanya ganti nama kuota harian yang sudah berjalan: tanggal mulai tetap', (t) async {
+    formTest('K5: hanya ganti nama kuota harian yang sudah berjalan: tanggal mulai tetap', (t) async {
       phone(t);
       await seed(t, budgets: [('Makan', 'daily', 25000, '2026-02-10', false)]);
       final b = await loadBudget(t, 'Makan');
@@ -1110,7 +1106,7 @@ void main() {
       expect([row['name'], row['start_date'], row['is_active'], row['end_date']], ['Makan Siang', '2026-02-10', 0, null]);
     });
 
-    auditTest('BUG K6: nama kuota lama tidak boleh tampil di detail transaksi setelah kuota diganti nama', (t) async {
+    formTest('K6: nama kuota lama tidak boleh tampil di detail transaksi setelah kuota diganti nama', (t) async {
       phone(t, size: const Size(400, 1600));
       await seed(t, budgets: [('Kuota Makan', 'daily', 25000, '2026-01-01', true)], txs: [txRow('x', budget: 'Kuota Makan')]);
       await launchApp(t);
@@ -1126,7 +1122,7 @@ void main() {
       expect(find.text('Kuota Makan'), findsNothing);
     });
 
-    auditTest('BUG K8: "Sampai Tanggal" yang dipilih harus benar-benar membatasi kuota (atau tidak ditawarkan)', (t) async {
+    formTest('K8: "Sampai Tanggal" yang dipilih harus benar-benar membatasi kuota (atau tidak ditawarkan)', (t) async {
       phone(t);
       await seed(t, budgets: [('Kos', 'monthly', 900000, '2026-10-01', true)], txs: [
         txRow('x', amount: 70000, budget: 'Kos', at: DateTime(2026, 10, 25, 9)),
@@ -1139,7 +1135,7 @@ void main() {
           reason: 'disimpan sampai 15 Okt, tetapi siklusnya tetap ${b.startDate}..${b.endDate} dan transaksi 25 Okt tetap dihitung (${b.spent})');
     });
 
-    auditTest('OK K7: batas 0 ditolak', (t) async {
+    formTest('K7: batas 0 ditolak', (t) async {
       phone(t);
       await seed(t);
       await host(t, (c) => BudgetFormSheet.show(c));
@@ -1153,7 +1149,7 @@ void main() {
 
   // ───────────────────────── KATEGORI ─────────────────────────
   group('Kategori', () {
-    auditTest('BUG G1: nama kategori kembar (jenis sama) harus ditolak', (t) async {
+    formTest('G1: nama kategori kembar (jenis sama) harus ditolak', (t) async {
       phone(t);
       await seed(t);
       await host(t, (c) => CategoryFormSheet.show(c));
@@ -1163,7 +1159,7 @@ void main() {
       expect(rows.length, 1, reason: '${rows.map((r) => r['name'])}');
     });
 
-    auditTest('BUG G2: ganti nama kategori harus terlihat di Beranda & Riwayat', (t) async {
+    formTest('G2: ganti nama kategori harus terlihat di Beranda & Riwayat', (t) async {
       phone(t, size: const Size(400, 1600));
       await seed(t, txs: [txRow('x')]);
       await launchApp(t);
@@ -1180,7 +1176,7 @@ void main() {
       expect({'riwayat basi': history, 'beranda basi': home}, {'riwayat basi': false, 'beranda basi': false});
     });
 
-    auditTest('OK G3: tambah kategori dari form transaksi tidak mengubah pilihan yang sudah ada', (t) async {
+    formTest('G3: tambah kategori dari form transaksi tidak mengubah pilihan yang sudah ada', (t) async {
       phone(t);
       await seed(t);
       await host(t, (c) => TransactionFormSheet.show(c));
@@ -1197,7 +1193,7 @@ void main() {
       expect((await allTx(t)).single['category_id'], 'Makan');
     });
 
-    auditTest('BUG G4: belum ada kategori: pesan di dalam form, tombol "Buat" aman, tidak ada sisa pesan setelah ditutup', (t) async {
+    formTest('G4: belum ada kategori: pesan di dalam form, tombol "Buat" aman, tidak ada sisa pesan setelah ditutup', (t) async {
       phone(t);
       await seed(t, categories: [('Gaji', 'income')]);
       await host(t, (c) => TransactionFormSheet.show(c));
@@ -1221,7 +1217,7 @@ void main() {
 
   // ───────────────────────── DIALOG DETAIL ─────────────────────────
   group('Dialog detail', () {
-    auditTest('OK X1: Edit dari dialog membuka form; Hapus menghapus & Beranda diperbarui', (t) async {
+    formTest('X1: Edit dari dialog membuka form; Hapus menghapus & Beranda diperbarui', (t) async {
       phone(t);
       await seed(t, txs: [txRow('x')]);
       await launchApp(t);
@@ -1241,22 +1237,22 @@ void main() {
       expect(find.textContaining('20.000'), findsNothing);
     });
 
-    auditTest('BUG X2: catatan panjang tidak boleh membuat tombol Hapus/Edit keluar layar (360x640)', (t) async {
+    formTest('X2: catatan panjang tidak boleh membuat tombol Hapus/Edit keluar layar (360x640)', (t) async {
       phone(t);
       await seed(t, txs: [txRow('x', note: List.filled(18, 'Belanja bulanan di pasar bersama keluarga besar.').join(' '))]);
       final tx = await loadTx(t, 'x');
-      final errs = await collectErrors(t, () => host(t, (c) => showTransactionDetailDialog(c, tx, Icons.abc)));
+      final errs = await collectErrors(t, () => host(t, (c) => showTransactionDetailDialog(c, tx)));
       expect(find.text('Edit').hitTestable(), findsOneWidget, reason: 'tombol Edit di luar layar; $errs');
     });
 
     for (final scale in [1.0, 1.3, 1.5, 2.0]) {
-      auditTest('X3: dialog transfer + catatan pendek + nominal besar, skala $scale (360x640)', (t) async {
+      formTest('X3: dialog transfer + catatan pendek + nominal besar, skala $scale (360x640)', (t) async {
         phone(t, scale: scale);
         await seed(t, wallets: {'Rekening BCA Utama': 0, 'GoPay': 0}, txs: [
           txRow('x', type: 'transfer', amount: 125000000000, src: 'Rekening BCA Utama', dst: 'GoPay', note: 'Bayar kos bulan Desember'),
         ]);
         final tx = await loadTx(t, 'x');
-        final errs = await collectErrors(t, () => host(t, (c) => showTransactionDetailDialog(c, tx, Icons.abc)));
+        final errs = await collectErrors(t, () => host(t, (c) => showTransactionDetailDialog(c, tx)));
         expect(errs, isEmpty);
       });
     }
@@ -1266,7 +1262,7 @@ void main() {
   group('Tata letak 360x640', () {
     for (final dark in [false, true]) {
       for (final scale in [1.0, 1.3, 1.5, 2.0]) {
-        auditTest('L1: semua form muat, skala $scale ${dark ? 'gelap' : 'terang'}', (t) async {
+        formTest('L1: semua form muat, skala $scale ${dark ? 'gelap' : 'terang'}', (t) async {
           phone(t, scale: scale);
           await seed(t,
               wallets: {'Rekening BCA Utama': 125000000, 'Tunai': 100000},
@@ -1300,7 +1296,7 @@ void main() {
     }
 
     for (final scale in [1.0, 1.3, 1.5, 2.0]) {
-      auditTest('L2: layar Dompet & Kuota + menu opsinya muat, skala $scale', (t) async {
+      formTest('L2: layar Dompet & Kuota + menu opsinya muat, skala $scale', (t) async {
         phone(t, scale: scale);
         await seed(t,
             wallets: {'Rekening BCA Utama': 125000000, 'Tunai': 1000000},
@@ -1340,7 +1336,7 @@ void main() {
       });
     }
 
-    auditTest('BUG L3: tombol simpan Edit tidak boleh tertutup bilah navigasi 3 tombol (48dp)', (t) async {
+    formTest('L3: tombol simpan Edit tidak boleh tertutup bilah navigasi 3 tombol (48dp)', (t) async {
       phone(t, navBar: 48);
       await seed(t, txs: [txRow('x')]);
       await launchApp(t);
@@ -1353,7 +1349,7 @@ void main() {
       expect(t.getRect(b).bottom, lessThanOrEqualTo(640 - 48));
     });
 
-    auditTest('L4: keyboard terbuka, kolom Catatan & tombol simpan tetap terjangkau', (t) async {
+    formTest('L4: keyboard terbuka, kolom Catatan & tombol simpan tetap terjangkau', (t) async {
       phone(t);
       await seed(t);
       await launchApp(t);
@@ -1375,7 +1371,7 @@ void main() {
       expect(t.getRect(b).bottom, lessThanOrEqualTo(360));
     });
 
-    auditTest('L5: keyboard terbuka saat Edit (root navigator)', (t) async {
+    formTest('L5: keyboard terbuka saat Edit (root navigator)', (t) async {
       phone(t);
       await seed(t, txs: [txRow('x')]);
       await launchApp(t);
@@ -1395,7 +1391,7 @@ void main() {
 
   // ───────────────────────── NAVIGASI ─────────────────────────
   group('Navigasi', () {
-    auditTest('BUG V1: tombol kembali Android dari tab lain harus ke Beranda, bukan keluar aplikasi', (t) async {
+    formTest('V1: tombol kembali Android dari tab lain harus ke Beranda, bukan keluar aplikasi', (t) async {
       phone(t);
       await seed(t);
       await launchApp(t);
@@ -1413,7 +1409,7 @@ void main() {
       expect(exits, isEmpty, reason: 'aplikasi tertutup ${exits.length}x');
     });
 
-    auditTest('OK V4: tema berganti saat form terbuka tidak menghilangkan isian', (t) async {
+    formTest('V4: tema berganti saat form terbuka tidak menghilangkan isian', (t) async {
       phone(t);
       await seed(t);
       await launchApp(t);
@@ -1430,7 +1426,7 @@ void main() {
       expect(find.textContaining('15.000'), findsWidgets);
     });
 
-    auditTest('OK V2: tombol kembali menutup sheet/dialog, bukan aplikasi', (t) async {
+    formTest('V2: tombol kembali menutup sheet/dialog, bukan aplikasi', (t) async {
       phone(t);
       await seed(t, txs: [txRow('x')]);
       await launchApp(t);
@@ -1452,7 +1448,7 @@ void main() {
       expect(exits, isEmpty);
     });
 
-    auditTest('BUG V3: sheet form harus menutupi bilah tab & AppBar (tidak bisa pindah tab saat mengisi)', (t) async {
+    formTest('V3: sheet form harus menutupi bilah tab & AppBar (tidak bisa pindah tab saat mengisi)', (t) async {
       phone(t);
       await seed(t);
       await launchApp(t);
@@ -1470,7 +1466,7 @@ void main() {
   // Kedua tes ini merusak Navigator (itulah cacatnya) dan membocorkan state global
   // binding, jadi sengaja ditaruh paling akhir.
   group('Zz: balapan pop', () {
-    auditTest('BUG T6: ketuk dua kali tidak boleh menutup halaman di bawah form', (t) async {
+    formTest('T6: ketuk dua kali tidak boleh menutup halaman di bawah form', (t) async {
       phone(t);
       await seed(t);
       await launchApp(t, overrides: [transactionRepositoryProvider.overrideWithValue(SlowTxRepo())]);
@@ -1488,7 +1484,7 @@ void main() {
           reason: 'exception=$ex errs=$errs beranda=${find.text('Beranda').evaluate().length}');
     });
 
-    auditTest('BUG T7: tombol kembali saat menyimpan tidak boleh menutup halaman di bawah form', (t) async {
+    formTest('T7: tombol kembali saat menyimpan tidak boleh menutup halaman di bawah form', (t) async {
       phone(t);
       await seed(t);
       await launchApp(t, overrides: [transactionRepositoryProvider.overrideWithValue(SlowTxRepo())]);

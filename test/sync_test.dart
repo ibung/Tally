@@ -1,9 +1,5 @@
-// Audit area: sync. Setiap tes menyatakan perilaku yang BENAR dan gagal pada
-// kode saat ini karena cacat yang disebut di namanya.
-//
-// Memakai SQLite sungguhan (ffi) dan Google Drive palsu di tingkat HTTP, jadi
-// seluruh jalur DriveSyncService asli ikut berjalan. hasInternetConnection()
-// melakukan DNS lookup sungguhan: tes dilewati jika mesin ini offline.
+// Sinkron lewat DriveSyncService asli, dengan SQLite sungguhan dan Google Drive palsu di tingkat
+// HTTP. hasInternetConnection() melakukan DNS lookup sungguhan: tes dilewati jika mesin ini offline.
 @Timeout(Duration(minutes: 4))
 library;
 

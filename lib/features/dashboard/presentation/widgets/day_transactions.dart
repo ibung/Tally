@@ -4,9 +4,7 @@ import 'package:tally/core/utils/formatters.dart';
 import 'package:tally/features/dashboard/presentation/widgets/load_error.dart';
 import 'package:tally/features/transactions/presentation/providers/transaction_providers.dart';
 import 'package:tally/features/transactions/presentation/widgets/transaction_form_sheet.dart';
-import 'package:tally/shared/models/transaction_model.dart';
 import 'package:tally/shared/providers/today_provider.dart';
-import 'package:tally/shared/providers/visual_providers.dart';
 import 'package:tally/shared/widgets/transaction_detail_dialog.dart';
 import 'package:tally/shared/widgets/transaction_row.dart';
 import 'package:tally/shared/widgets/ui.dart';
@@ -34,18 +32,13 @@ class DayTransactions extends ConsumerWidget {
                       TransactionRow(
                         key: ValueKey(tx.id),
                         tx: tx,
-                        onTap: () => _showDetail(context, ref, tx),
+                        onTap: () => showTransactionDetailDialog(context, tx),
                       ),
                     ],
                   ],
                 ),
               ),
       );
-
-  void _showDetail(BuildContext context, WidgetRef ref, TransactionModel tx) {
-    final visual = transactionVisual(context, tx, ref.read(categorySwatchesProvider));
-    showTransactionDetailDialog(context, tx, visual.icon);
-  }
 }
 
 class _EmptyDay extends ConsumerWidget {

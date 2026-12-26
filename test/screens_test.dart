@@ -1,5 +1,4 @@
-// Audit layar (Beranda, Riwayat, Kategori, Laporan). Tiap tes menyatakan
-// perilaku yang BENAR, jadi tes yang gagal = cacat yang masih ada.
+// Layar Beranda, Riwayat, Kategori, dan Laporan: angka, tata letak, dan perilaku.
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -222,7 +221,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    _tmp = Directory.systemTemp.createTempSync('tally_audit_screens_');
+    _tmp = Directory.systemTemp.createTempSync('tally_screens_');
     await databaseFactory.setDatabasesPath(_tmp.path);
   });
 

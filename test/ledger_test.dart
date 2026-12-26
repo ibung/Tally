@@ -1,7 +1,4 @@
-// Audit area "core": database, model, repository, dan provider.
-// Memakai SQLite sungguhan (sqflite ffi). Tes di sini GAGAL selama cacatnya
-// belum diperbaiki, kecuali yang diberi awalan [penjaga]: tes itu lulus hari ini
-// dan menjaga agar perbaikan yang terlalu polos tidak menimbulkan cacat baru.
+// Hitungan uang: database, model, repository, dan provider dengan SQLite sungguhan.
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -169,7 +166,7 @@ int _pendingPerDay({
   return pending;
 }
 
-/// Rumus usulan pemimpin audit (dengan batas atas sisa rencana bulanan).
+/// Hitungan pembanding, dengan batas atas sisa rencana bulanan.
 int _pendingWithCap({
   required int limit,
   required DateTime start,
@@ -263,7 +260,7 @@ void main() {
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    _tmp = Directory.systemTemp.createTempSync('tally_audit_core_');
+    _tmp = Directory.systemTemp.createTempSync('tally_core_');
     await databaseFactory.setDatabasesPath(_tmp.path);
     c = ProviderContainer();
   });
@@ -421,7 +418,7 @@ void main() {
     });
 
     _uiTest(
-      '[penjaga] mengganti nama kuota harian tidak menggeser tanggal mulainya',
+      'mengganti nama kuota harian tidak menggeser tanggal mulainya',
       prepare: () async {
         await _seed();
         await _budget('food', 25000, '2026-01-01');
@@ -605,7 +602,7 @@ void main() {
   });
 
   group('7. DatabaseHelper', () {
-    test('[penjaga] dua pembukaan pertama bersamaan memberi satu database', () async {
+    test('dua pembukaan pertama bersamaan memberi satu database', () async {
       final r = await Future.wait([_db, _db, _db]);
       expect(identical(r[0], r[1]) && identical(r[1], r[2]), isTrue);
       expect(await r[0].query('wallets'), hasLength(1));
@@ -633,7 +630,7 @@ void main() {
       expect(cat.fold<int>(0, (a, i) => a + i.totalAmount), 150000);
     });
 
-    dbTest('[penjaga] mengosongkan catatan koreksi tidak mengubahnya jadi pemasukan', () async {
+    dbTest('mengosongkan catatan koreksi tidak mengubahnya jadi pemasukan', () async {
       await c.read(walletsProvider.future);
       await c
           .read(walletsProvider.notifier)
@@ -765,7 +762,7 @@ void main() {
   });
 
   group('SQL & nominal', () {
-    dbTest('[penjaga] hapus kategori/kuota: transaksi dan totalnya tetap ada', () async {
+    dbTest('hapus kategori/kuota: transaksi dan totalnya tetap ada', () async {
       await _budget('food', 25000, _d(_today));
       await _tx('t', 'expense', 20000, wallet: 'A', category: 'makan', budget: 'food');
       await CategoryRepository().delete('makan');

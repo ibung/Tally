@@ -12,13 +12,8 @@ import 'package:tally/shared/providers/visual_providers.dart';
 import 'package:tally/shared/widgets/transaction_row.dart';
 import 'package:tally/shared/widgets/ui.dart';
 
-/// Dialog detail transaksi dengan tombol Hapus dan Edit. [icon] tidak dipakai lagi: ikon dan
-/// warnanya dari [transactionVisual].
-Future<void> showTransactionDetailDialog(
-  BuildContext context,
-  TransactionModel tx, [
-  IconData? icon,
-]) async {
+/// Dialog detail transaksi dengan tombol Hapus dan Edit.
+Future<void> showTransactionDetailDialog(BuildContext context, TransactionModel tx) async {
   final edit = await showDialog<bool>(
     context: context,
     builder: (_) => _TransactionDetailDialog(tx: tx),

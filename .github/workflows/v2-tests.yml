@@ -23,15 +23,15 @@ jobs:
           - nama: Analisis kode
             perintah: flutter analyze
           - nama: Tes utama
-            perintah: flutter test --no-pub --reporter expanded $(ls test/*_test.dart | grep -v audit_)
+            perintah: flutter test --no-pub --reporter expanded $(ls test/*_test.dart | grep -vE "/(ledger|sync|forms|screens)_test")
           - nama: Tes seluruh aplikasi
             perintah: flutter test --no-pub --reporter expanded test/blackbox
           - nama: Hitungan dan sinkron
-            perintah: flutter test --no-pub --reporter expanded test/audit_core_test.dart test/audit_sync_test.dart
+            perintah: flutter test --no-pub --reporter expanded test/ledger_test.dart test/sync_test.dart
           - nama: Form
-            perintah: flutter test --no-pub --reporter expanded test/audit_forms_test.dart
+            perintah: flutter test --no-pub --reporter expanded test/forms_test.dart
           - nama: Layar
-            perintah: flutter test --no-pub --reporter expanded test/audit_screens_test.dart
+            perintah: flutter test --no-pub --reporter expanded test/screens_test.dart
           - nama: Foto layar
             perintah: |
               a=0
