@@ -173,19 +173,34 @@ Future<void> scroll(WidgetTester t, double dy) async {
   await settle(t);
 }
 
+Future<void> closeSheet(WidgetTester t) async {
+  await t.tap(find.byIcon(Icons.close_rounded).hitTestable().last);
+  await settle(t);
+}
+
+Future<void> historySteps(WidgetTester t) async {
+  await t.tap(find.byIcon(Icons.tune_rounded).hitTestable().first);
+  await shot(t, 'riwayat_filter');
+  await tap(t, 'Bulan ini');
+  await tap(t, 'Terapkan filter');
+  await shot(t, 'riwayat_filter_aktif');
+  await t.enterText(find.byType(TextField).hitTestable().first, 'zzz');
+  await shot(t, 'riwayat_kosong');
+}
+
 Future<void> steps(WidgetTester t) async {
   await shot(t, 'beranda');
   await scroll(t, 500);
   await shot(t, 'beranda_bawah');
   await t.tap(find.byType(FloatingActionButton).hitTestable().first);
   await shot(t, 'form_catat');
-  await t.binding.handlePopRoute();
-  await settle(t);
+  await closeSheet(t);
   for (final tab in ['Riwayat', 'Dompet', 'Kuota', 'Kategori']) {
     await tap(t, tab);
     await shot(t, tab.toLowerCase());
     await scroll(t, 500);
     await shot(t, '${tab.toLowerCase()}_bawah');
+    if (tab == 'Riwayat') await historySteps(t);
   }
 }
 
@@ -200,6 +215,7 @@ void main() {
         databaseFactory = databaseFactoryFfiNoIsolate;
         await databaseFactory.setDatabasesPath(Directory.systemTemp.createTempSync('tally_shot_').path);
         await initializeDateFormatting('id_ID', null);
+        // ignore: invalid_use_of_visible_for_testing_member
         SharedPreferences.setMockInitialValues({'theme_mode': dark ? 'dark' : 'light'});
         await seed();
       });
@@ -222,9 +238,12 @@ void main() {
       ));
       await t.pump(const Duration(milliseconds: 1100));
       await settle(t);
+      // Bayangan asli; bawaan tes menggantinya dengan garis hitam.
+      debugDisableShadows = false;
       try {
         await steps(t);
       } finally {
+        debugDisableShadows = true;
         await t.pumpWidget(const SizedBox());
         await settle(t);
         await t.runAsync(() => DatabaseHelper.instance.closeDatabase());

@@ -135,9 +135,6 @@ Future<T> _value<T>(ProviderContainer c, ProviderListenable<AsyncValue<T>> p) as
   throw StateError('provider tidak selesai dimuat');
 }
 
-ByteData _font(String name) =>
-    ByteData.sublistView(File('assets/fonts/$name').readAsBytesSync());
-
 // ---------------------------------------------------------------- widget app
 
 Future<void> _settle(WidgetTester t, [int ms = 300]) async {
@@ -201,11 +198,6 @@ void main() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
     await initializeDateFormatting('id_ID', null);
-    // Font asli supaya ukuran teks sama dengan di HP (font uji Ahem 2x lebih lebar).
-    await (FontLoader('Roboto')
-          ..addFont(Future.value(_font('Roboto-Regular.ttf')))
-          ..addFont(Future.value(_font('Roboto-Bold.ttf'))))
-        .load();
   });
 
   setUp(() async {

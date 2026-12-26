@@ -97,11 +97,11 @@ class ChoiceField extends StatelessWidget {
           if (action == null)
             FieldLabel(label)
           else
-            Row(
-              children: [
-                Expanded(child: FieldLabel(label)),
-                action!,
-              ],
+            // Di teks besar tombolnya turun ke baris sendiri.
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [FieldLabel(label), action!],
             ),
           DropdownButtonFormField<String>(
             initialValue: value,

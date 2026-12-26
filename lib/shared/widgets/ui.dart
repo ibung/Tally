@@ -10,7 +10,7 @@ import 'package:tally/core/utils/formatters.dart';
 
 const kScreenPadding = EdgeInsets.symmetric(horizontal: 20);
 
-List<BoxShadow> _softShadow(BuildContext context) => AppTheme.isDark(context)
+List<BoxShadow> softShadow(BuildContext context) => AppTheme.isDark(context)
     ? const []
     : const [BoxShadow(color: Color(0x0F2A3560), blurRadius: 20, offset: Offset(0, 6))];
 
@@ -35,7 +35,7 @@ class AppCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final shape = BorderRadius.circular(radius);
     return DecoratedBox(
-      decoration: BoxDecoration(borderRadius: shape, boxShadow: _softShadow(context)),
+      decoration: BoxDecoration(borderRadius: shape, boxShadow: softShadow(context)),
       child: Material(
         color: color ?? AppTheme.cardBg(context),
         borderRadius: shape,
@@ -244,12 +244,14 @@ class PillChoice extends StatelessWidget {
       button: true,
       selected: selected,
       child: Material(
-        color: selected ? c : AppTheme.cardBg(context),
+        // Bernuansa, bukan warna kartu: pil juga dipakai di atas kartu dan lembar.
+        color: selected ? c : AppTheme.tint(context, c),
         borderRadius: BorderRadius.circular(14),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
-          child: Padding(
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 44),
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -258,9 +260,13 @@ class PillChoice extends StatelessWidget {
                   Icon(icon, size: 16, color: selected ? fg : c),
                   const SizedBox(width: 6),
                 ],
-                Text(
-                  label,
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: fg),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: fg),
+                  ),
                 ),
               ],
             ),

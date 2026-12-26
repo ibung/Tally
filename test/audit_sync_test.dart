@@ -30,8 +30,8 @@ import 'package:tally/shared/repositories/category_repository.dart';
 import 'package:tally/shared/repositories/transaction_repository.dart';
 import 'package:tally/shared/repositories/wallet_repository.dart';
 
-class _RemoteFile {
-  _RemoteFile(this.id, this.bytes, this.modified);
+class RemoteFile {
+  RemoteFile(this.id, this.bytes, this.modified);
   final String id;
   List<int> bytes;
   DateTime modified;
@@ -39,7 +39,7 @@ class _RemoteFile {
 
 /// Google Drive appDataFolder palsu (REST v3) untuk satu akun.
 class FakeDrive extends http.BaseClient {
-  final files = <_RemoteFile>[];
+  final files = <RemoteFile>[];
   DateTime clock = DateTime.utc(2026, 12, 25, 3);
   Duration step = const Duration(minutes: 1);
   int failLists = 0;
@@ -52,20 +52,20 @@ class FakeDrive extends http.BaseClient {
   /// Dipanggil setelah potongan pertama isi file terkirim (jaringan lambat).
   Future<void> Function()? onUploadStarted;
 
-  _RemoteFile store(List<int> bytes, {DateTime? modified}) {
-    final f = _RemoteFile('f${_nextId++}', bytes, modified ?? _tick());
+  RemoteFile store(List<int> bytes, {DateTime? modified}) {
+    final f = RemoteFile('f${_nextId++}', bytes, modified ?? _tick());
     files.add(f);
     return f;
   }
 
   DateTime _tick() => clock = clock.add(step);
 
-  List<_RemoteFile> get _sorted =>
+  List<RemoteFile> get _sorted =>
       [...files]..sort((a, b) => b.modified.compareTo(a.modified));
 
   List<int> get latest => _sorted.first.bytes;
 
-  Map<String, Object?> _json(_RemoteFile f) => {
+  Map<String, Object?> _json(RemoteFile f) => {
         'id': f.id,
         'name': 'tally_backup.db',
         'modifiedTime': f.modified.toIso8601String(),

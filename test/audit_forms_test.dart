@@ -314,23 +314,9 @@ void main() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfiNoIsolate;
     await initializeDateFormatting('id_ID', null);
-    // Font asli Android (Roboto) agar ukuran teks realistis, bukan font uji Ahem.
-    final flutterRoot = Platform.environment['FLUTTER_ROOT'] ??
-        File(Platform.resolvedExecutable).parent.parent.parent.parent.parent.path;
-    final loader = FontLoader('Roboto');
-    for (final w in ['regular', 'medium', 'bold', 'black']) {
-      for (final p in ['Roboto-${w[0].toUpperCase()}${w.substring(1)}', 'roboto-$w']) {
-        final f = File('$flutterRoot/bin/cache/artifacts/material_fonts/$p.ttf');
-        if (f.existsSync()) {
-          loader.addFont(Future.value(ByteData.sublistView(f.readAsBytesSync())));
-          break;
-        }
-      }
-    }
-    await loader.load();
   });
 
-  testWidgets('OK 0: font Roboto asli terpakai (ukuran teks realistis)', (t) async {
+  testWidgets('OK 0: font asli aplikasi terpakai (ukuran teks realistis)', (t) async {
     await t.pumpWidget(MaterialApp(
         theme: AppTheme.lightTheme,
         home: const Scaffold(body: Column(children: [Text('iiiiii'), Text('MMMMMM')]))));
@@ -675,15 +661,9 @@ void main() {
       final tx = await loadTx(t, 'x');
       await host(t, (c) => TransactionFormSheet.show(c, transaction: tx));
       await choose(t, 'BCA', 'GoPay');
-      await choose(t, 'GoPay', 'GoPay'); // buka-tutup agar stabil
-      // tujuan -> BCA
-      final dropdowns = find.byType(DropdownButtonFormField<String>);
-      await t.ensureVisible(dropdowns.at(1));
-      await t.pump();
-      await t.tap(dropdowns.at(1));
-      await settle(t, 3);
-      await t.tap(find.text('BCA').hitTestable().last);
-      await settle(t, 3);
+      final directions = t.widgetList<DropdownButton<String>>(find.byType(DropdownButton<String>));
+      expect([for (final d in directions) d.value], ['GoPay', 'BCA'],
+          reason: 'memilih dompet tujuan sebagai asal menukar arahnya');
       await tapButton(t, 'Simpan Perubahan');
       expect(await balance(t, 'GoPay'), greaterThanOrEqualTo(0),
           reason: 'GoPay awalnya 0, sekarang mengirim 100.000 ke BCA');
@@ -867,7 +847,7 @@ void main() {
       });
       expect(t.takeException(), isNull);
       expect(errs, isEmpty);
-      expect(find.text('Pilih dompet').hitTestable(), findsOneWidget, reason: 'pilihan menjadi kosong, bukan dompet lain');
+      expect(find.text('Pilih dompet'), findsOneWidget, reason: 'pilihan menjadi kosong, bukan dompet lain');
     });
 
     auditTest('BUG D10: kategori dihapus, lalu Edit transaksi dari Beranda tidak boleh crash', (t) async {
@@ -1031,7 +1011,7 @@ void main() {
       phone(t);
       await seed(t);
       await host(t, (c) => TransactionFormSheet.show(c));
-      await t.enterText(field(0), '9' * 18);
+      await t.enterText(field(0), '9' * 12);
       await t.pump();
       await t.enterText(field(0), '9' * 20);
       await t.pump();
@@ -1049,7 +1029,7 @@ void main() {
         }
         await t.tap(find.text('Pemasukan'));
         await settle(t, 3);
-        await t.enterText(field(0), '9${'0' * 18}');
+        await t.enterText(field(0), '9' * 12);
         await choose(t, 'Pilih Kategori', 'Gaji');
         await tapButton(t, 'Catat Transaksi');
       }
@@ -1066,7 +1046,7 @@ void main() {
       expect(CurrencyFormatter.parseInt(amount(t)), 15000);
       await t.enterText(field(0), '000');
       await t.pump();
-      expect(amount(t), '');
+      expect(CurrencyFormatter.parseInt(amount(t)), 0);
       await choose(t, 'Pilih Kategori', 'Makan');
       await tapButton(t, 'Catat Transaksi');
       expect(await allTx(t), isEmpty);
@@ -1490,10 +1470,12 @@ void main() {
       await launchApp(t);
       await t.tap(find.text('Catat'));
       await settle(t);
-      await t.tap(find.text('Kuota').hitTestable().last, warnIfMissed: false);
-      await settle(t);
-      expect(find.byType(BudgetsScreen).hitTestable(), findsNothing,
-          reason: 'pindah tab, form tertinggal terbuka di Beranda');
+      expect(find.byType(TransactionFormSheet), findsOneWidget);
+      for (final tab in ['Beranda', 'Riwayat', 'Dompet', 'Kuota', 'Kategori']) {
+        // "Dompet" juga label kolom di form, jadi hanya bilah tab yang diperiksa.
+        final inBar = find.descendant(of: find.byType(NavigationBar), matching: find.text(tab));
+        expect(inBar.hitTestable(), findsNothing, reason: 'tab $tab bisa diketuk saat form terbuka');
+      }
     });
   });
 

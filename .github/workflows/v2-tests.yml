@@ -34,8 +34,9 @@ jobs:
             perintah: flutter test --no-pub --reporter expanded test/audit_screens_test.dart
           - nama: Foto layar
             perintah: |
-              flutter test --no-pub tool/shots_test.dart --dart-define=OUT=shots; a=$?
-              flutter test --no-pub tool/shots_test.dart --dart-define=OUT=shots --dart-define=MODE=dark --dart-define=SMALL=true --dart-define=SCALE=1.5
+              a=0
+              flutter test --no-pub tool/shots_test.dart --dart-define=OUT=shots || a=$?
+              flutter test --no-pub tool/shots_test.dart --dart-define=OUT=shots --dart-define=MODE=dark --dart-define=SMALL=true --dart-define=SCALE=1.5 || a=$?
               exit $a
     defaults:
       run:

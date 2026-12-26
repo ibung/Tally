@@ -95,7 +95,7 @@ class _Figures extends ConsumerWidget {
                 pending: failed ? 'Belum bisa dihitung' : 'Menghitung...',
               ),
               const SizedBox(height: 2),
-              const Text('Total saldo dikurangi kuota yang belum terpakai', style: soft),
+              const Text('Perkiraan kalau sisa kuota bulan ini terpakai semua', style: soft),
             ],
           ),
         ),

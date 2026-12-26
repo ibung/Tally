@@ -53,6 +53,7 @@ class _TallyAppState extends ConsumerState<TallyApp> {
   @override
   void dispose() {
     _midnightTimer?.cancel();
+    DriveSyncService.instance.stopPeriodicSync();
     _lifecycleListener.dispose();
     super.dispose();
   }

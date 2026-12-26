@@ -10,7 +10,7 @@ TextEditingValue _value(String text, [int? cursor]) =>
 
 void main() {
   group('RupiahInputFormatter', () {
-    final formatter = RupiahInputFormatter();
+    const formatter = RupiahInputFormatter();
 
     test('memberi titik ribuan dan menjaga kursor saat menyisipkan di tengah', () {
       // Rp 1.500 dengan angka 9 disisipkan setelah angka 1
@@ -31,7 +31,7 @@ void main() {
     test('minus hanya diterima jika diizinkan', () {
       expect(formatter.formatEditUpdate(_value(''), _value('-5000')).text, 'Rp 5.000');
       expect(
-        RupiahInputFormatter(allowNegative: true).formatEditUpdate(_value(''), _value('-5000')).text,
+        const RupiahInputFormatter(allowNegative: true).formatEditUpdate(_value(''), _value('-5000')).text,
         '-Rp 5.000',
       );
     });

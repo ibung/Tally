@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:tally/core/theme/app_theme.dart';
+import 'package:tally/shared/widgets/ui.dart';
 
 const _radius = Radius.circular(22);
 
@@ -23,13 +24,7 @@ class DayCardSlice extends StatelessWidget {
           isFirst: isFirst,
           isLast: isLast,
           color: AppTheme.cardBg(context),
-          shadow: AppTheme.isDark(context)
-              ? null
-              : BoxShadow(
-                  color: AppTheme.black.withValues(alpha: 0.06),
-                  blurRadius: 20,
-                  offset: const Offset(0, 6),
-                ),
+          shadow: softShadow(context).firstOrNull,
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.vertical(
