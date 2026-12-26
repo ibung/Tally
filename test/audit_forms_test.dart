@@ -1330,9 +1330,10 @@ void main() {
         });
         await probe('layar kuota', () => screen(const BudgetsScreen()));
         await probe('opsi kuota', () async {
-          await t.drag(find.byType(CustomScrollView), const Offset(0, -300));
-          await settle(t, 2);
-          await t.tap(find.text('Belanja Bulanan Keluarga').first);
+          final row = find.text('Belanja Bulanan Keluarga');
+          await t.scrollUntilVisible(row, 150, scrollable: find.byType(Scrollable).first);
+          await reveal(t, row.first);
+          await t.tap(row.first);
           await settle(t, 3);
         });
         expect(result, isEmpty);
