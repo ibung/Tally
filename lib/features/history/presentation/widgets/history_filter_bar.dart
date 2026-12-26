@@ -99,7 +99,7 @@ class _ActiveFilters extends ConsumerWidget {
         .where((c) => c.id == filter.categoryId)
         .firstOrNull;
 
-    void set(HistoryFilterState next) => ref.read(historyFilterProvider.notifier).state = next;
+    void update(HistoryFilterState next) => ref.read(historyFilterProvider.notifier).state = next;
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 6, 20, 0),
@@ -112,7 +112,7 @@ class _ActiveFilters extends ConsumerWidget {
               icon: Icons.calendar_today_rounded,
               label: range,
               color: AppTheme.accent(context),
-              onRemove: () => set(filter.copyWith(clearStartDate: true, clearEndDate: true)),
+              onRemove: () => update(filter.copyWith(clearStartDate: true, clearEndDate: true)),
             ),
           if (filter.walletId != null)
             _RemovableChip(
@@ -121,7 +121,7 @@ class _ActiveFilters extends ConsumerWidget {
                   ? 'Dompet'
                   : withArchiveLabel(wallet.name, isArchived: wallet.isArchived),
               color: ref.watch(walletSwatchesProvider).colorOf(context, filter.walletId),
-              onRemove: () => set(filter.copyWith(clearWallet: true)),
+              onRemove: () => update(filter.copyWith(clearWallet: true)),
             ),
           if (filter.categoryId != null)
             _RemovableChip(
@@ -131,10 +131,10 @@ class _ActiveFilters extends ConsumerWidget {
                   ? filter.categoryName ?? 'Kategori'
                   : withArchiveLabel(category.name, isArchived: category.isArchived),
               color: ref.watch(categorySwatchesProvider).colorOf(context, filter.categoryId),
-              onRemove: () => set(filter.copyWith(clearCategory: true)),
+              onRemove: () => update(filter.copyWith(clearCategory: true)),
             ),
           TextButton.icon(
-            onPressed: () => set(const HistoryFilterState()),
+            onPressed: () => update(const HistoryFilterState()),
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 10),
               textStyle: const TextStyle(
