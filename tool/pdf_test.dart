@@ -38,6 +38,7 @@ void main() {
               );
             }(),
         ];
+    // ignore: invalid_use_of_visible_for_testing_member
     final bytes = await ReportPdfService.build(
       ReportData.compute(
         period: ReportPeriod(start: DateTime(2026, 12, 1), end: DateTime(2026, 12, 26)),

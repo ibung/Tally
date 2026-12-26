@@ -204,7 +204,10 @@ class AppTheme {
         trackColor: WidgetStateProperty.resolveWith(
           (s) => s.contains(WidgetState.selected) ? accent : subtle,
         ),
-        trackOutlineColor: const WidgetStatePropertyAll(Colors.transparent),
+        // Sakelar mati di atas kartu berwarna sama tetap terlihat bentuknya.
+        trackOutlineColor: WidgetStateProperty.resolveWith(
+          (s) => s.contains(WidgetState.selected) ? Colors.transparent : muted,
+        ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,

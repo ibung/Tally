@@ -23,9 +23,9 @@ Track spending across wallets, plan fixed costs with **Kuota**, and see how much
 |:---:|:---:|:---:|:---:|
 | <img src="docs/screenshots/01_beranda.png" width="200" /> | <img src="docs/screenshots/02_riwayat.png" width="200" /> | <img src="docs/screenshots/03_dompet.png" width="200" /> | <img src="docs/screenshots/04_kuota.png" width="200" /> |
 
-| Categories | Category details | Record a transaction |
-|:---:|:---:|:---:|
-| <img src="docs/screenshots/05_kategori.png" width="200" /> | <img src="docs/screenshots/07_kategori_detail.png" width="200" /> | <img src="docs/screenshots/06_catat.png" width="200" /> |
+| Categories | Category details | Record a transaction | Report |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/05_kategori.png" width="200" /> | <img src="docs/screenshots/07_kategori_detail.png" width="200" /> | <img src="docs/screenshots/06_catat.png" width="200" /> | <img src="docs/screenshots/08_laporan.png" width="200" /> |
 
 > The app UI is in Bahasa Indonesia and amounts are in Rupiah (IDR).
 
