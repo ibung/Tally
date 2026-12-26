@@ -381,8 +381,8 @@ void main() {
       expect(find.text('Pemasukan'), findsOneWidget);
       expect(find.text('Pengeluaran'), findsOneWidget);
 
-      // Check Kuota
-      expect(find.text('Kuota Bulan Ini'), findsOneWidget);
+      // Check Kuota: judulnya menyebut bulan dari tanggal yang dibuka
+      expect(find.text('Kuota Oktober 2026'), findsOneWidget);
 
       // Check Transaction List
       expect(find.text('Transaksi'), findsOneWidget);
