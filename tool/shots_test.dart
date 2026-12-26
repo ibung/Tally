@@ -236,7 +236,7 @@ Future<void> reportSteps(WidgetTester t) async {
   await shot(t, 'laporan_bawah');
   await scroll(t, 1500);
   await shot(t, 'laporan_kategori');
-  await t.pageBack();
+  await t.tap(find.byType(BackButton));
   await settle(t);
   await t.tap(find.byTooltip(RegExp('^Pengingat mencatat')));
   await shot(t, 'pengingat');
