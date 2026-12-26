@@ -735,6 +735,8 @@ Future<bool> confirmDialog(
     builder: (ctx) {
       final color = destructive ? AppTheme.error(ctx) : AppTheme.accent(ctx);
       return AlertDialog(
+      // Pesan panjang di teks besar harus tetap terbaca utuh.
+      scrollable: true,
         title: Text(title),
         content: Text(message),
         actions: [

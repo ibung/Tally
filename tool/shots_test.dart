@@ -63,6 +63,7 @@ Future<void> seed() async {
   wallet('gopay', 'GoPay', 'e-wallet', 175000);
   wallet('shopee', 'ShopeePay', 'e-wallet', 60000);
   wallet('jago', 'Bank Jago Kantong Tabungan', 'bank', 8000000);
+  wallet('paylater', 'Paylater', 'other', -350000);
   wallet('emas', 'Tabungan emas', 'other', 2500000);
   wallet('lama', 'Dana', 'e-wallet', 0, 1);
 
@@ -190,6 +191,25 @@ Future<void> historySteps(WidgetTester t) async {
   await shot(t, 'riwayat_kosong');
 }
 
+Future<void> walletSteps(WidgetTester t) async {
+  await scroll(t, -3000);
+  if (small) await scroll(t, 350);
+  await tap(t, 'BCA');
+  await shot(t, 'dompet_opsi');
+  await tap(t, 'Edit Dompet');
+  await shot(t, 'dompet_edit');
+  await t.enterText(find.byType(TextFormField).hitTestable().last, '-50000');
+  await shot(t, 'dompet_koreksi');
+  await closeSheet(t);
+  await tap(t, 'BCA');
+  await tap(t, 'Hapus Dompet');
+  await shot(t, 'dompet_konfirmasi_hapus');
+  await tap(t, 'Batal');
+  await scroll(t, -3000);
+  await tap(t, 'Diarsipkan');
+  await shot(t, 'dompet_arsip');
+}
+
 Future<void> categorySteps(WidgetTester t) async {
   await scroll(t, -3000);
   final donut = find.byWidgetPredicate((w) => w is CustomPaint && w.size == const Size(240, 240));
@@ -223,6 +243,7 @@ Future<void> steps(WidgetTester t) async {
     await shot(t, '${tab.toLowerCase()}_bawah');
     if (tab == 'Riwayat') await historySteps(t);
     if (tab == 'Kategori') await categorySteps(t);
+    if (tab == 'Dompet') await walletSteps(t);
   }
 }
 
