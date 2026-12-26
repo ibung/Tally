@@ -1,35 +1,30 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tally/core/theme/app_theme.dart';
+import 'package:tally/core/theme/swatches.dart';
+import 'package:tally/core/theme/visuals.dart';
 import 'package:tally/features/categories/presentation/helpers/category_icon_helper.dart';
 import 'package:tally/features/categories/presentation/providers/category_providers.dart';
 import 'package:tally/shared/models/category_model.dart';
+import 'package:tally/shared/providers/ledger.dart';
+import 'package:tally/shared/providers/visual_providers.dart';
+import 'package:tally/shared/widgets/ui.dart';
 
 class CategoryFormSheet extends ConsumerStatefulWidget {
   final CategoryModel? initialCategory;
   final CategoryType? defaultType;
 
-  const CategoryFormSheet({
-    super.key,
-    this.initialCategory,
-    this.defaultType,
-  });
+  const CategoryFormSheet({super.key, this.initialCategory, this.defaultType});
 
   static Future<void> show(
     BuildContext context, {
     CategoryModel? category,
     CategoryType? defaultType,
-  }) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => CategoryFormSheet(
-        initialCategory: category,
-        defaultType: defaultType,
-      ),
-    );
-  }
+  }) =>
+      showAppSheet<void>(
+        context,
+        builder: (_) => CategoryFormSheet(initialCategory: category, defaultType: defaultType),
+      );
 
   @override
   ConsumerState<CategoryFormSheet> createState() => _CategoryFormSheetState();
@@ -37,280 +32,180 @@ class CategoryFormSheet extends ConsumerStatefulWidget {
 
 class _CategoryFormSheetState extends ConsumerState<CategoryFormSheet> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _nameController;
-  late CategoryType _selectedType;
-  late String _selectedIcon;
+  late final _name = TextEditingController(text: widget.initialCategory?.name);
+  late CategoryType _type =
+      widget.initialCategory?.type ?? widget.defaultType ?? CategoryType.expense;
+  late String _icon = widget.initialCategory?.icon ?? 'other';
   bool _isLoading = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final cat = widget.initialCategory;
-    _nameController = TextEditingController(text: cat?.name ?? '');
-    _selectedType = cat?.type ?? widget.defaultType ?? CategoryType.expense;
-    _selectedIcon = cat?.icon ?? 'other';
-  }
+  String? _error;
 
   @override
   void dispose() {
-    _nameController.dispose();
+    _name.dispose();
     super.dispose();
   }
 
+  /// Warna kategori ini setelah disimpan. Kategori lama tetap memakai warnanya sendiri; yang baru
+  /// mendapat warna khas ikonnya, atau warna lain jika sudah dipakai kategori lain.
+  Swatch _swatch(Map<String, Swatch> swatches, List<CategoryModel> all) {
+    final initial = widget.initialCategory;
+    if (initial != null && initial.type == _type) return swatches[initial.id] ?? Swatches.neutral;
+    return Swatches.assign([
+      for (final c in all)
+        if (c.type == _type) (id: c.id, hex: swatches[c.id]?.hex, preferred: null),
+      (id: '', hex: null, preferred: Visuals.categorySwatch(_icon)),
+    ])['']!;
+  }
+
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_isLoading || !_formKey.currentState!.validate()) return;
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
 
-    setState(() => _isLoading = true);
-    final name = _nameController.text.trim();
-
+    final notifier = ref.read(categoriesProvider.notifier);
+    final initial = widget.initialCategory;
+    final name = _name.text.trim();
     try {
-      if (widget.initialCategory != null) {
-        await ref.read(categoriesProvider.notifier).updateCategory(
-              id: widget.initialCategory!.id,
-              name: name,
-              type: _selectedType,
-              icon: _selectedIcon,
-            );
+      if (initial == null) {
+        await notifier.createCategory(name: name, type: _type, icon: _icon);
       } else {
-        await ref.read(categoriesProvider.notifier).createCategory(
-              name: name,
-              type: _selectedType,
-              icon: _selectedIcon,
-            );
-      }
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Terjadi kesalahan: $e')),
+        await notifier.updateCategory(
+          id: initial.id,
+          name: name,
+          type: _type,
+          icon: _icon,
+          // Tanpa warna yang disimpan, mengganti ikon ikut mengganti warna yang sudah dikenal.
+          color: _icon != initial.icon && _type == initial.type
+              ? ref.read(categorySwatchesProvider)[initial.id]?.hex
+              : null,
         );
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = e is LedgerException ? e.message : 'Gagal menyimpan. Coba lagi.';
+      });
+      return;
     }
+    // _isLoading tetap true: tombol masih bisa diketuk selama lembar bergerak menutup.
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
     final isEdit = widget.initialCategory != null;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
-    final screenHeight = MediaQuery.of(context).size.height;
-    final topPadding = MediaQuery.of(context).padding.top;
+    final color = _swatch(
+      ref.watch(categorySwatchesProvider),
+      ref.watch(categoriesProvider).valueOrNull ?? const [],
+    ).of(Theme.of(context).brightness);
 
-    // Batasi tinggi maksimal agar seimbang dan proporsional (~55% layar saat keyboard tertutup)
-    final maxAllowedHeight = bottomInset > 0
-        ? screenHeight - topPadding - kToolbarHeight - 16
-        : screenHeight * 0.55;
-
-    return Container(
-      constraints: BoxConstraints(
-        maxHeight: maxAllowedHeight,
-      ),
-      padding: EdgeInsets.only(
-        top: 20,
-        left: 20,
-        right: 20,
-        bottom: bottomInset + 20,
-      ),
-      decoration: BoxDecoration(
-        color: AppTheme.cardBg(context),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          physics: const BouncingScrollPhysics(),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Handle drag indicator
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppTheme.border(context),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
+    return Form(
+      key: _formKey,
+      child: SheetFrame(
+        title: isEdit ? 'Edit Kategori' : 'Tambah Kategori Baru',
+        icon: CategoryIconHelper.getIcon(_icon),
+        color: color,
+        error: _error,
+        footer: SubmitButton(
+          label: isEdit ? 'Simpan Perubahan' : 'Buat Kategori',
+          loading: _isLoading,
+          onPressed: _submit,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SegmentedTabs<CategoryType>(
+              items: [
+                (
+                  value: CategoryType.expense,
+                  label: 'Pengeluaran',
+                  icon: Icons.arrow_upward_rounded,
+                  color: AppTheme.expense(context),
                 ),
-              ),
-              const SizedBox(height: 14),
-
-              // Title
-              Text(
-                isEdit ? 'Edit Kategori' : 'Tambah Kategori Baru',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.textPrimary(context),
-                  letterSpacing: -0.5,
+                (
+                  value: CategoryType.income,
+                  label: 'Pemasukan',
+                  icon: Icons.arrow_downward_rounded,
+                  color: AppTheme.income(context),
                 ),
-              ),
-              const SizedBox(height: 16),
-
-              // Jenis Kategori (Pengeluaran | Pemasukan)
-              Container(
-                padding: const EdgeInsets.all(4),
-                decoration: BoxDecoration(
-                  color: AppTheme.subtleBg(context),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Row(
-                  children: [
-                    _TypeTab(
-                      label: 'Pengeluaran',
-                      isSelected: _selectedType == CategoryType.expense,
-                      onTap: () => setState(() => _selectedType = CategoryType.expense),
-                    ),
-                    _TypeTab(
-                      label: 'Pemasukan',
-                      isSelected: _selectedType == CategoryType.income,
-                      onTap: () => setState(() => _selectedType = CategoryType.income),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Nama Kategori
-              Text(
-                'Nama Kategori',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-              const SizedBox(height: 6),
-              TextFormField(
-                controller: _nameController,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  hintText: 'Contoh: Kopi, Langganan, Jajan',
-                  contentPadding: EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                ),
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) {
-                    return 'Nama kategori tidak boleh kosong';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-
-              // Pilihan Ikon
-              Text(
-                'Pilih Ikon',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-              const SizedBox(height: 8),
-              SizedBox(
-                height: 52,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  physics: const BouncingScrollPhysics(),
-                  itemCount: CategoryIconHelper.availableIcons.length,
-                  separatorBuilder: (_, __) => const SizedBox(width: 8),
-                  itemBuilder: (context, index) {
-                    final item = CategoryIconHelper.availableIcons[index];
-                    final isSelected = _selectedIcon == item.key;
-
-                    return InkWell(
-                      onTap: () => setState(() => _selectedIcon = item.key),
-                      borderRadius: BorderRadius.circular(12),
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 150),
-                        width: 50,
-                        height: 50,
-                        decoration: BoxDecoration(
-                          color: isSelected ? AppTheme.primaryButtonBg(context) : AppTheme.subtleBg(context),
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(
-                            color: isSelected ? AppTheme.primaryButtonBg(context) : AppTheme.border(context),
-                          ),
-                        ),
-                        child: Center(
-                          child: Icon(
-                            item.icon,
-                            size: 22,
-                            color: isSelected ? AppTheme.primaryButtonText(context) : AppTheme.textPrimary(context),
-                          ),
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 22),
-
-              // Tombol Simpan
-              ElevatedButton(
-                onPressed: _isLoading ? null : _submit,
-                child: _isLoading
-                    ? SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppTheme.primaryButtonText(context),
-                        ),
-                      )
-                    : Text(
-                        isEdit ? 'Simpan Perubahan' : 'Buat Kategori',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-              ),
-            ],
-          ),
+              ],
+              value: _type,
+              onChanged: (type) => setState(() {
+                _type = type;
+                _error = null;
+              }),
+            ),
+            const SizedBox(height: 20),
+            const FieldLabel('Nama kategori'),
+            TextFormField(
+              controller: _name,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.done,
+              decoration: const InputDecoration(hintText: 'Contoh: Kopi, Langganan, Jajan'),
+              onChanged: (_) {
+                if (_error != null) setState(() => _error = null);
+              },
+              validator: (value) => (value ?? '').trim().isEmpty ? 'Nama kategori tidak boleh kosong' : null,
+            ),
+            const SizedBox(height: 20),
+            const FieldLabel('Ikon'),
+            _IconPicker(
+              selected: _icon,
+              selectedColor: color,
+              onChanged: (icon) => setState(() => _icon = icon),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _TypeTab extends StatelessWidget {
-  final String label;
-  final bool isSelected;
-  final VoidCallback onTap;
+/// Semua ikon dalam warna khasnya. Yang terpilih memakai warna yang benar-benar akan didapat.
+class _IconPicker extends StatelessWidget {
+  final String selected;
+  final Color selectedColor;
+  final ValueChanged<String> onChanged;
 
-  const _TypeTab({
-    required this.label,
-    required this.isSelected,
-    required this.onTap,
+  const _IconPicker({
+    required this.selected,
+    required this.selectedColor,
+    required this.onChanged,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 150),
-          padding: const EdgeInsets.symmetric(vertical: 10),
-          decoration: BoxDecoration(
-            color: isSelected ? AppTheme.primaryButtonBg(context) : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Center(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
-                color: isSelected ? AppTheme.primaryButtonText(context) : AppTheme.textSecondary(context),
+    final brightness = Theme.of(context).brightness;
+    return GridView.extent(
+      maxCrossAxisExtent: 62,
+      mainAxisSpacing: 10,
+      crossAxisSpacing: 10,
+      padding: EdgeInsets.zero,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
+      children: [
+        for (final item in CategoryIconHelper.availableIcons)
+          Semantics(
+            button: true,
+            selected: item.key == selected,
+            label: item.label,
+            child: InkWell(
+              onTap: () => onChanged(item.key),
+              borderRadius: BorderRadius.circular(18),
+              child: IconTile(
+                icon: item.icon,
+                size: 52,
+                filled: item.key == selected,
+                color: item.key == selected
+                    ? selectedColor
+                    : Swatches.byKey(Visuals.categorySwatch(item.key) ?? '').of(brightness),
               ),
             ),
           ),
-        ),
-      ),
+      ],
     );
   }
 }
