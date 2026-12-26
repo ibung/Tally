@@ -113,6 +113,9 @@ class FakeHistoryTransactionRepository implements TransactionRepository {
 
 // Fake Wallet Repository
 class FakeHistoryWalletRepository implements WalletRepository {
+  @override
+  Future<int> countOwnTransactions(String id) async => 0;
+
   final List<WalletModel> _wallets = [];
 
   void addWallet(WalletModel wallet) => _wallets.add(wallet);

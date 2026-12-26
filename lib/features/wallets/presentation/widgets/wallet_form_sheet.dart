@@ -1,24 +1,23 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:tally/core/theme/app_theme.dart';
+import 'package:tally/core/theme/visuals.dart';
 import 'package:tally/core/utils/formatters.dart';
+import 'package:tally/core/utils/rupiah_input_formatter.dart';
 import 'package:tally/features/wallets/presentation/providers/wallet_providers.dart';
+import 'package:tally/features/wallets/presentation/widgets/wallet_card.dart';
 import 'package:tally/shared/models/wallet_model.dart';
+import 'package:tally/shared/providers/ledger.dart';
+import 'package:tally/shared/providers/visual_providers.dart';
+import 'package:tally/shared/widgets/ui.dart';
 
 class WalletFormSheet extends ConsumerStatefulWidget {
   final WalletModel? initialWallet;
 
   const WalletFormSheet({super.key, this.initialWallet});
 
-  static Future<void> show(BuildContext context, {WalletModel? wallet}) {
-    return showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (context) => WalletFormSheet(initialWallet: wallet),
-    );
-  }
+  static Future<void> show(BuildContext context, {WalletModel? wallet}) =>
+      showAppSheet<void>(context, builder: (_) => WalletFormSheet(initialWallet: wallet));
 
   @override
   ConsumerState<WalletFormSheet> createState() => _WalletFormSheetState();
@@ -26,265 +25,191 @@ class WalletFormSheet extends ConsumerStatefulWidget {
 
 class _WalletFormSheetState extends ConsumerState<WalletFormSheet> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _nameController;
-  late final TextEditingController _balanceController;
-  late String _selectedType;
-  bool _isLoading = false;
+  late final TextEditingController _name;
+  late final TextEditingController _amount;
+  late String _type;
 
-  static const _walletTypes = [
-    (key: 'cash', label: 'Tunai', icon: Icons.payments_outlined),
-    (key: 'bank', label: 'Bank', icon: Icons.account_balance_outlined),
-    (key: 'e-wallet', label: 'E-Wallet', icon: Icons.phone_android_rounded),
-    (key: 'other', label: 'Lainnya', icon: Icons.credit_card_outlined),
-  ];
+  /// Saldo terbaru dompet yang diedit. 0 untuk dompet baru.
+  late int _balance;
+
+  /// Saldo yang diminta pengguna saat mengedit. Null selama saldonya tidak diubah, sehingga
+  /// ganti nama tidak pernah membuat koreksi.
+  int? _target;
+
+  bool _isLoading = false;
+  String? _error;
+
+  bool get _isEdit => widget.initialWallet != null;
 
   @override
   void initState() {
     super.initState();
     final wallet = widget.initialWallet;
-    _nameController = TextEditingController(text: wallet?.name ?? '');
-    _selectedType = wallet?.type ?? 'cash';
-
-    final initialBalance = widget.initialWallet != null
-        ? widget.initialWallet!.currentBalance
-        : (wallet?.openingBalance ?? 0);
-    _balanceController = TextEditingController(
-      text: initialBalance > 0 ? CurrencyFormatter.format(initialBalance) : '',
-    );
+    _name = TextEditingController(text: wallet?.name);
+    _type = wallet?.type ?? 'cash';
+    _balance = _latestBalance(ref.read(walletsProvider)) ?? wallet?.currentBalance ?? 0;
+    _amount = TextEditingController(text: _isEdit ? CurrencyFormatter.format(_balance) : '');
   }
 
   @override
   void dispose() {
-    _nameController.dispose();
-    _balanceController.dispose();
+    _name.dispose();
+    _amount.dispose();
     super.dispose();
   }
 
-  void _onBalanceChanged(String value) {
-    final parsed = CurrencyFormatter.parseInt(value);
-    final formatted = parsed > 0 ? CurrencyFormatter.format(parsed) : '';
-    if (formatted != value) {
-      _balanceController.value = TextEditingValue(
-        text: formatted,
-        selection: TextSelection.collapsed(offset: formatted.length),
-      );
-    }
+  int? _latestBalance(AsyncValue<List<WalletModel>> wallets) => wallets.valueOrNull
+      ?.where((w) => w.id == widget.initialWallet?.id)
+      .firstOrNull
+      ?.currentBalance;
+
+  /// Sinkron bisa mengubah saldo selagi form terbuka. Kolom yang belum disentuh ikut berubah;
+  /// yang sudah diisi tetap, dan selisihnya dihitung ulang.
+  void _onWalletsChanged(AsyncValue<List<WalletModel>> wallets) {
+    final latest = _latestBalance(wallets);
+    if (latest == null || latest == _balance) return;
+    setState(() {
+      _balance = latest;
+      if (_target == null) _amount.text = CurrencyFormatter.format(latest);
+      if (_target == latest) _target = null;
+    });
+  }
+
+  void _onAmountChanged(String text) {
+    final value = CurrencyFormatter.parseInt(text);
+    setState(() => _target = value == _balance ? null : value);
   }
 
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_isLoading || !_formKey.currentState!.validate()) return;
+    setState(() {
+      _isLoading = true;
+      _error = null;
+    });
 
-    setState(() => _isLoading = true);
-    final name = _nameController.text.trim();
-    final targetBalance = CurrencyFormatter.parseInt(_balanceController.text);
-
+    final notifier = ref.read(walletsProvider.notifier);
+    final id = widget.initialWallet?.id;
+    final name = _name.text.trim();
     try {
-      if (widget.initialWallet != null) {
-        await ref.read(walletsProvider.notifier).updateWallet(
-              id: widget.initialWallet!.id,
-              name: name,
-              type: _selectedType,
-              targetBalance: targetBalance,
-            );
-      } else {
-        await ref.read(walletsProvider.notifier).createWallet(
-              name: name,
-              type: _selectedType,
-              openingBalance: targetBalance,
-            );
-      }
-      if (mounted) Navigator.of(context).pop();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Terjadi kesalahan: $e')),
+      if (id == null) {
+        await notifier.createWallet(
+          name: name,
+          type: _type,
+          openingBalance: CurrencyFormatter.parseInt(_amount.text),
         );
+      } else {
+        await notifier.updateWallet(id: id, name: name, type: _type, targetBalance: _target);
       }
-    } finally {
-      if (mounted) setState(() => _isLoading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _isLoading = false;
+        _error = e is LedgerException ? e.message : 'Gagal menyimpan. Coba lagi.';
+      });
+      return;
     }
+    // _isLoading tetap true: tombol masih bisa diketuk selama lembar bergerak menutup.
+    if (mounted && (ModalRoute.of(context)?.isCurrent ?? false)) Navigator.of(context).pop();
   }
 
   @override
   Widget build(BuildContext context) {
-    final isEdit = widget.initialWallet != null;
-    final bottomInset = MediaQuery.of(context).viewInsets.bottom;
+    if (_isEdit) ref.listen(walletsProvider, (_, next) => _onWalletsChanged(next));
+    final target = _target;
 
-    return Container(
-      padding: EdgeInsets.only(
-        top: 24,
-        left: 20,
-        right: 20,
-        bottom: bottomInset + 24,
-      ),
-      decoration: BoxDecoration(
-        color: AppTheme.cardBg(context),
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      child: Form(
-        key: _formKey,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Handle drag indicator
-              Center(
-                child: Container(
-                  width: 40,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: AppTheme.border(context),
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              // Title
-              Text(
-                isEdit ? 'Edit Dompet' : 'Tambah Dompet Baru',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: AppTheme.textPrimary(context),
-                  letterSpacing: -0.5,
-                ),
-              ),
-              const SizedBox(height: 20),
-
-              // Nama Dompet
-              Text(
-                'Nama Dompet',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: _nameController,
-                textCapitalization: TextCapitalization.words,
-                decoration: const InputDecoration(
-                  hintText: 'Contoh: BCA, Dompet Saku, GoPay',
-                ),
-                validator: (val) {
-                  if (val == null || val.trim().isEmpty) {
-                    return 'Nama dompet tidak boleh kosong';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 20),
-
-              // Jenis Dompet
-              Text(
-                'Jenis Dompet',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-              const SizedBox(height: 10),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: _walletTypes.map((type) {
-                  final isSelected = _selectedType == type.key;
-                  return InkWell(
-                    onTap: () => setState(() => _selectedType = type.key),
-                    borderRadius: BorderRadius.circular(10),
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 150),
-                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: isSelected ? AppTheme.primaryButtonBg(context) : AppTheme.subtleBg(context),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                          color: isSelected ? AppTheme.primaryButtonBg(context) : AppTheme.border(context),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            type.icon,
-                            size: 18,
-                            color: isSelected ? AppTheme.primaryButtonText(context) : AppTheme.textPrimary(context),
-                          ),
-                          const SizedBox(width: 8),
-                          Text(
-                            type.label,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: isSelected ? FontWeight.w600 : FontWeight.w500,
-                              color: isSelected ? AppTheme.primaryButtonText(context) : AppTheme.textPrimary(context),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  );
-                }).toList(),
-              ),
-              const SizedBox(height: 20),
-
-              // Saldo Awal / Saldo Dompet
-              Text(
-                isEdit ? 'Saldo Dompet (Rp)' : 'Saldo Awal (Rp)',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: AppTheme.textPrimary(context),
-                ),
-              ),
-              if (isEdit) ...[
-                const SizedBox(height: 4),
-                Text(
-                  'Perubahan nominal saldo dicatat otomatis sebagai Koreksi Saldo hari ini.',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: AppTheme.textSecondary(context),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 8),
-              TextFormField(
-                controller: _balanceController,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                onChanged: _onBalanceChanged,
-                decoration: const InputDecoration(
-                  hintText: 'Rp 0',
-                ),
-              ),
-              const SizedBox(height: 28),
-
-              // Tombol Simpan
-              ElevatedButton(
-                onPressed: _isLoading ? null : _submit,
-                child: _isLoading
-                    ? SizedBox(
-                        height: 20,
-                        width: 20,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppTheme.primaryButtonText(context),
-                        ),
-                      )
-                    : Text(
-                        isEdit ? 'Simpan Perubahan' : 'Buat Dompet',
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
-              ),
-            ],
-          ),
+    return Form(
+      key: _formKey,
+      child: SheetFrame(
+        title: _isEdit ? 'Edit Dompet' : 'Tambah Dompet Baru',
+        icon: Visuals.walletIcon(_type),
+        color: _isEdit
+            ? ref.watch(walletSwatchesProvider).colorOf(context, widget.initialWallet!.id)
+            : null,
+        error: _error,
+        footer: SubmitButton(
+          label: _isEdit ? 'Simpan Perubahan' : 'Buat Dompet',
+          loading: _isLoading,
+          onPressed: _submit,
         ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const FieldLabel('Nama dompet'),
+            TextFormField(
+              controller: _name,
+              textCapitalization: TextCapitalization.words,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(hintText: 'Contoh: BCA, GoPay'),
+              validator: (v) =>
+                  v == null || v.trim().isEmpty ? 'Nama dompet tidak boleh kosong' : null,
+            ),
+            const SizedBox(height: 20),
+            const FieldLabel('Jenis dompet'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final MapEntry(key: type, value: label) in walletTypeLabels.entries)
+                  PillChoice(
+                    label: label,
+                    icon: Visuals.walletIcon(type),
+                    selected: _type == type,
+                    onTap: () => setState(() => _type = type),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 20),
+            FieldLabel(
+              _isEdit ? 'Saldo sekarang' : 'Saldo awal',
+              hint: _isEdit ? 'Ubah hanya kalau tidak cocok dengan uangmu yang sebenarnya.' : null,
+            ),
+            TextFormField(
+              controller: _amount,
+              keyboardType: TextInputType.numberWithOptions(signed: _isEdit),
+              inputFormatters: [RupiahInputFormatter(allowNegative: _isEdit)],
+              onChanged: _isEdit ? _onAmountChanged : null,
+              // Keterangan koreksi di bawah kolom ikut terlihat di atas keyboard.
+              scrollPadding: const EdgeInsets.fromLTRB(20, 20, 20, 100),
+              style: AppTheme.amount(18, AppTheme.textPrimary(context)),
+              decoration: const InputDecoration(hintText: 'Rp 0'),
+            ),
+            if (target != null) _CorrectionNote(difference: target - _balance),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Memberi tahu sebelum disimpan bahwa mengubah saldo mencatat sebuah transaksi.
+class _CorrectionNote extends StatelessWidget {
+  final int difference;
+
+  const _CorrectionNote({required this.difference});
+
+  @override
+  Widget build(BuildContext context) {
+    final up = difference > 0;
+    final color = up ? AppTheme.income(context) : AppTheme.expense(context);
+    return Container(
+      margin: const EdgeInsets.only(top: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppTheme.tint(context, color),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Icon(up ? Icons.trending_up_rounded : Icons.trending_down_rounded, size: 20, color: color),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Saldo ${up ? 'naik' : 'turun'} ${CurrencyFormatter.format(difference.abs())}. '
+              'Selisihnya dicatat hari ini sebagai "Koreksi Saldo".',
+              style: TextStyle(fontSize: 13, height: 1.4, color: AppTheme.textPrimary(context)),
+            ),
+          ),
+        ],
       ),
     );
   }

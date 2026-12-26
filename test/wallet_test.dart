@@ -23,6 +23,9 @@ class FakeTxRepositoryForWalletTest implements TransactionRepository {
 
 // Fake in-memory repository for unit testing
 class FakeWalletRepository implements WalletRepository {
+  @override
+  Future<int> countOwnTransactions(String id) async => 0;
+
   final List<WalletModel> _wallets = [];
 
   @override
