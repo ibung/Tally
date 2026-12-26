@@ -265,7 +265,7 @@ void main() {
 
     for (final scale in [1.0, 1.2, 1.5, 2.0]) {
       _test('nama panjang & saldo raksasa muat di 360x640, skala $scale', (t) async {
-        const long = 'Tabungan Bersama Keluarga Besar di Bank Jago Kantong Darurat';
+        const long = 'Bank Bersama Keluarga Besar untuk Tabungan dan Dana Darurat';
         const old = 'Rekening Lama Kantor yang Sudah Tidak Pernah Dipakai';
         await _seed(
           t,
@@ -282,6 +282,8 @@ void main() {
         await _settle(t);
         expect(t.takeException(), isNull, reason: 'form');
         await _tap(t, find.byIcon(Icons.close_rounded));
+        await t.drag(find.byType(CustomScrollView), const Offset(0, 1500));
+        await _settle(t, 25);
         await _tap(t, find.text('Diarsipkan'));
         expect(find.text(old), findsOneWidget);
         expect(t.takeException(), isNull, reason: 'arsip');
