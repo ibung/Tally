@@ -45,3 +45,8 @@ app.*.map.json
 /android/app/release
 /release/
 
+
+# Hasil foto layar dan alat bantu tes lokal
+/test/_shots_test.dart
+/shots/
+flutter_*.log
