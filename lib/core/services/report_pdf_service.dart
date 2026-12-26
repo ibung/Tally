@@ -1,10 +1,16 @@
+import 'dart:ui' show Color;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
+import 'package:tally/core/theme/app_section.dart';
+import 'package:tally/core/theme/swatches.dart';
+import 'package:tally/core/utils/amount_change.dart';
 import 'package:tally/core/utils/formatters.dart';
+import 'package:tally/core/utils/percent.dart';
 import 'package:tally/shared/models/report_model.dart';
 import 'package:tally/shared/models/transaction_model.dart';
 
@@ -21,10 +27,11 @@ class ReportPdfService {
       'Laporan-Tally-${period.startKey}_${period.endKey}.pdf';
 
   /// Berjalan di isolate terpisah: laporan dengan ribuan transaksi tidak boleh
-  /// membuat UI tersendat.
+  /// membuat UI tersendat. [categorySwatches] adalah warna kategori yang sama dengan di layar.
   static Future<Uint8List> generate(
     ReportData data, {
     required bool includeDetails,
+    required Map<String, Swatch> categorySwatches,
   }) async {
     final regular = await rootBundle.load(_regularFontAsset);
     final bold = await rootBundle.load(_boldFontAsset);
@@ -33,6 +40,7 @@ class ReportPdfService {
       regular: regular,
       bold: bold,
       includeDetails: includeDetails,
+      categorySwatches: categorySwatches,
     ));
   }
 
@@ -42,6 +50,7 @@ class ReportPdfService {
       ByteData regular,
       ByteData bold,
       bool includeDetails,
+      Map<String, Swatch> categorySwatches,
     }) args,
   ) async {
     // Data locale per isolate; isolate ini belum melewati inisialisasi main().
@@ -51,6 +60,7 @@ class ReportPdfService {
       regularFont: args.regular,
       boldFont: args.bold,
       includeDetails: args.includeDetails,
+      categorySwatches: args.categorySwatches,
     );
   }
 
@@ -60,25 +70,35 @@ class ReportPdfService {
     required ByteData regularFont,
     required ByteData boldFont,
     required bool includeDetails,
+    Map<String, Swatch> categorySwatches = const {},
   }) {
     return _ReportDocument(
       data: data,
       regularFont: regularFont,
       boldFont: boldFont,
       includeDetails: includeDetails,
+      categorySwatches: categorySwatches,
     ).save();
   }
 }
 
 class _ReportDocument {
-  static const _ink = PdfColor.fromInt(0xFF0A0A0A);
-  static const _secondary = PdfColor.fromInt(0xFF666666);
-  static const _mutedBar = PdfColor.fromInt(0xFFAAAAAA);
-  static const _rule = PdfColor.fromInt(0xFFE8E8E8);
-  static const _tileBg = PdfColor.fromInt(0xFFF5F5F5);
+  static const _ink = PdfColor.fromInt(0xFF12141F);
+  static const _secondary = PdfColor.fromInt(0xFF585E76);
+  static const _rule = PdfColor.fromInt(0xFFE1E5F1);
+  static const _tileBg = PdfColor.fromInt(0xFFF4F6FC);
+  static const _mutedBar = PdfColor.fromInt(0xFFB9C5F9);
+  static final _accent = _pdfColor(AppSection.home.light);
+
+  /// Baris per tabel rincian. MultiPage mengukur ulang seluruh sisa sebuah tabel di tiap halaman,
+  /// jadi satu tabel berisi ribuan baris memakan waktu yang tumbuh kuadratik.
+  static const _rowsPerTable = 40;
+
+  static PdfColor _pdfColor(Color color) => PdfColor.fromInt(color.toARGB32());
 
   final ReportData data;
   final bool includeDetails;
+  final Map<String, Swatch> categorySwatches;
   final pw.Font _regular;
   final pw.Font _bold;
   final Map<int, int> _glyphs;
@@ -88,6 +108,7 @@ class _ReportDocument {
     required ByteData regularFont,
     required ByteData boldFont,
     required this.includeDetails,
+    required this.categorySwatches,
   })  : _regular = pw.Font.ttf(regularFont),
         _bold = pw.Font.ttf(boldFont),
         _glyphs = TtfParser(regularFont).charToGlyphIndexMap;
@@ -126,7 +147,10 @@ class _ReportDocument {
           ..._trend(),
           ..._incomeCategories(),
           ..._wallets(),
-          if (includeDetails) ..._details(),
+          if (includeDetails) ...[
+            ..._details('Rincian Pengeluaran', data.expenseCategories),
+            ..._details('Rincian Pemasukan', data.incomeCategories),
+          ],
           pw.SizedBox(height: 16),
           pw.Text(
             'Transfer antar-dompet dan koreksi saldo tidak dihitung sebagai '
@@ -150,7 +174,7 @@ class _ReportDocument {
           style: pw.TextStyle(
             fontSize: 11,
             fontWeight: pw.FontWeight.bold,
-            color: _secondary,
+            color: _accent,
           ),
         ),
         pw.SizedBox(height: 4),
@@ -179,27 +203,32 @@ class _ReportDocument {
             _tile(
               'Pengeluaran',
               CurrencyFormatter.format(data.totalExpense),
-              _changeSentence(data.totalExpense, data.previousExpense),
+              data.changeOf(data.totalExpense, data.previousExpense).sentence,
             ),
             pw.SizedBox(width: 8),
             _tile(
               'Pemasukan',
               CurrencyFormatter.format(data.totalIncome),
-              _changeSentence(data.totalIncome, data.previousIncome),
+              data.changeOf(data.totalIncome, data.previousIncome).sentence,
             ),
             pw.SizedBox(width: 8),
             _tile(
               'Selisih',
               _signedAmount(data.net),
-              data.net >= 0
-                  ? 'Pemasukan lebih besar'
-                  : 'Pengeluaran lebih besar',
+              switch (data.net) {
+                0 => 'Sama besar',
+                > 0 => 'Pemasukan lebih besar',
+                _ => 'Pengeluaran lebih besar',
+              },
             ),
           ],
         ),
         pw.SizedBox(height: 5),
         pw.Text(
-          'Perubahan dibandingkan dengan ${data.previousPeriod.label}.',
+          data.hasPrevious
+              ? 'Perubahan dibandingkan dengan ${data.previousPeriod.label}.'
+              : 'Perubahan ditulis "-" karena belum ada transaksi di '
+                  '${data.previousPeriod.label} untuk dibandingkan.',
           style: const pw.TextStyle(fontSize: 8, color: _secondary),
         ),
       ],
@@ -246,17 +275,16 @@ class _ReportDocument {
     final top = data.expenseCategories.first;
     final largest = data.largestExpense!;
     final peak = data.peakExpenseDay!;
-    final rate = data.savingsRate;
     final rows = <(String, String)>[
       (
         'Kategori terbesar',
-        '${_safe(top.name)} · ${CurrencyFormatter.format(top.total)} '
-            '(${_percent(top.share)} dari pengeluaran)',
+        '${_name(top.name)} · ${CurrencyFormatter.format(top.total)} '
+            '(${_shares(data.expenseCategories).first} dari pengeluaran)',
       ),
       (
         'Rata-rata per hari',
         '${CurrencyFormatter.format(data.averageDailyExpense)} '
-            'selama ${data.period.dayCount} hari',
+            'selama $_averageDays hari',
       ),
       (
         'Hari paling boros',
@@ -269,10 +297,13 @@ class _ReportDocument {
             '${_transactionTitle(largest)} · '
             '${DateFormatter.formatDate(largest.occurredAt)}',
       ),
-      if (rate != null)
-        rate >= 0
-            ? ('Sisa dari pemasukan', _percent(rate))
-            : ('Melebihi pemasukan', _percent(-rate)),
+      if (data.totalIncome > 0)
+        data.net >= 0
+            ? ('Sisa dari pemasukan', percentLabels([data.net, data.totalExpense]).first)
+            : (
+                'Melebihi pemasukan',
+                AmountChange.between(data.totalExpense, data.totalIncome).label,
+              ),
     ];
     return _section('Sorotan', rowCount: rows.length, [
       pw.Table(
@@ -329,12 +360,13 @@ class _ReportDocument {
     required int previousTotal,
   }) {
     final largest = lines.first.total;
+    final shares = _shares(lines);
     return pw.Table(
       columnWidths: const {
         0: pw.FlexColumnWidth(3.1),
         1: pw.FlexColumnWidth(2.6),
-        2: pw.FixedColumnWidth(82),
-        3: pw.FixedColumnWidth(34),
+        2: pw.FixedColumnWidth(90),
+        3: pw.FixedColumnWidth(38),
         4: pw.FixedColumnWidth(30),
         5: pw.FixedColumnWidth(50),
       },
@@ -353,14 +385,14 @@ class _ReportDocument {
             _headerCell('Perubahan', right: true),
           ],
         ),
-        for (final line in lines)
+        for (final (i, line) in lines.indexed)
           pw.TableRow(
             verticalAlignment: pw.TableCellVerticalAlignment.middle,
             children: [
-              _cell(_safe(line.name).ifEmpty('-'), maxLines: 2),
-              _bar(line.total / largest),
-              _cell(CurrencyFormatter.format(line.total), right: true),
-              _cell(_percent(line.share), right: true),
+              _cell(_name(line.name), maxLines: 2),
+              _bar(line.total / largest, _categoryColor(line)),
+              _amountCell(line.total),
+              _cell(shares[i], right: true),
               _cell('${line.count}', right: true),
               _cell(
                 _changeShort(line.total, line.previousTotal),
@@ -373,8 +405,8 @@ class _ReportDocument {
           children: [
             _cell('Total', bold: true),
             pw.SizedBox(),
-            _cell(CurrencyFormatter.format(total), right: true, bold: true),
-            _cell('100%', right: true, bold: true),
+            _amountCell(total, bold: true),
+            _cell('100,0%', right: true, bold: true),
             _cell(
               '${lines.fold<int>(0, (acc, l) => acc + l.count)}',
               right: true,
@@ -391,7 +423,7 @@ class _ReportDocument {
     );
   }
 
-  pw.Widget _bar(double fraction) {
+  pw.Widget _bar(double fraction, PdfColor color) {
     return pw.Padding(
       padding: const pw.EdgeInsets.symmetric(horizontal: 6),
       child: pw.LayoutBuilder(
@@ -402,9 +434,9 @@ class _ReportDocument {
             child: pw.Container(
               width: width < 1.5 ? 1.5 : width,
               height: 6,
-              decoration: const pw.BoxDecoration(
-                color: _ink,
-                borderRadius: pw.BorderRadius.horizontal(
+              decoration: pw.BoxDecoration(
+                color: color,
+                borderRadius: const pw.BorderRadius.horizontal(
                   right: pw.Radius.circular(2),
                 ),
               ),
@@ -535,7 +567,7 @@ class _ReportDocument {
       child: pw.Container(
         height: height < 1 ? 1 : height,
         decoration: pw.BoxDecoration(
-          color: isPeak ? _ink : _mutedBar,
+          color: isPeak ? _accent : _mutedBar,
           borderRadius: const pw.BorderRadius.vertical(
             top: pw.Radius.circular(1.5),
           ),
@@ -546,6 +578,7 @@ class _ReportDocument {
 
   List<pw.Widget> _wallets() {
     if (data.expenseWallets.isEmpty) return const [];
+    final shares = _shares(data.expenseWallets);
     return _section(
         'Pengeluaran per Dompet',
         rowCount: data.expenseWallets.length,
@@ -570,12 +603,12 @@ class _ReportDocument {
                   _headerCell('Trx', right: true),
                 ],
               ),
-              for (final line in data.expenseWallets)
+              for (final (i, line) in data.expenseWallets.indexed)
                 pw.TableRow(
                   children: [
-                    _cell(_safe(line.name).ifEmpty('-'), maxLines: 2),
-                    _cell(CurrencyFormatter.format(line.total), right: true),
-                    _cell(_percent(line.share), right: true),
+                    _cell(_name(line.name), maxLines: 2),
+                    _amountCell(line.total),
+                    _cell(shares[i], right: true),
                     _cell('${line.count}', right: true),
                   ],
                 ),
@@ -584,44 +617,40 @@ class _ReportDocument {
         ]);
   }
 
-  List<pw.Widget> _details() {
-    if (data.expenseCategories.isEmpty) return const [];
+  List<pw.Widget> _details(String title, List<ReportLine> lines) {
     const columns = {
       0: pw.FixedColumnWidth(70),
       1: pw.FlexColumnWidth(),
       2: pw.FixedColumnWidth(90),
-      3: pw.FixedColumnWidth(82),
+      3: pw.FixedColumnWidth(90),
     };
-    const border = pw.TableBorder(
-      horizontalInside: pw.BorderSide(color: _rule, width: 0.5),
-    );
+    const rule = pw.BorderSide(color: _rule, width: 0.5);
     pw.TableRow row(TransactionModel t) => pw.TableRow(
           children: [
             _cell(DateFormatter.formatDate(t.occurredAt), color: _secondary),
-            _cell(_safe(t.note ?? '').ifEmpty('-'), maxLines: 2),
-            _cell(_safe(t.walletName ?? '').ifEmpty('-'), maxLines: 1),
-            _cell(CurrencyFormatter.format(t.amount), right: true),
+            _cell(_clip(_safe(t.note ?? ''), 100).ifEmpty('-'), maxLines: 2),
+            _cell(_clip(_safe(t.walletName ?? ''), 32).ifEmpty('-'), maxLines: 2),
+            _amountCell(t.amount),
           ],
         );
 
     final widgets = <pw.Widget>[];
-    for (final line in data.expenseCategories) {
+    for (final line in lines) {
       // Dua baris pertama digabung dengan judul kategori agar judul tidak
       // tertinggal sendirian di dasar halaman. Sisanya bebas pindah halaman.
       final firstRows = line.transactions.take(2).map(row).toList();
-      final otherRows = line.transactions.skip(2).map(row).toList();
       widgets.add(
         pw.Inseparable(
           child: pw.Column(
             crossAxisAlignment: pw.CrossAxisAlignment.stretch,
             children: [
-              if (widgets.isEmpty) _sectionTitle('Rincian Pengeluaran'),
+              if (widgets.isEmpty) _sectionTitle(title),
               pw.SizedBox(height: 8),
               pw.Row(
                 children: [
                   pw.Expanded(
                     child: pw.Text(
-                      '${_safe(line.name).ifEmpty('-')} (${line.count})',
+                      '${_clip(_name(line.name), 60)} (${line.count})',
                       maxLines: 1,
                       style: pw.TextStyle(fontWeight: pw.FontWeight.bold),
                     ),
@@ -633,19 +662,27 @@ class _ReportDocument {
                 ],
               ),
               pw.SizedBox(height: 3),
-              pw.Container(height: 0.75, color: _ink),
+              pw.Container(height: 1, color: _categoryColor(line)),
               pw.Table(
-                  columnWidths: columns, border: border, children: firstRows),
+                columnWidths: columns,
+                border: const pw.TableBorder(horizontalInside: rule),
+                children: firstRows,
+              ),
             ],
           ),
         ),
       );
-      if (otherRows.isNotEmpty) {
+      for (var i = 2; i < line.transactions.length; i += _rowsPerTable) {
         widgets.add(
-          pw.Table(columnWidths: columns, border: border, children: otherRows),
+          pw.Table(
+            columnWidths: columns,
+            border: const pw.TableBorder(top: rule, horizontalInside: rule),
+            children: line.transactions.skip(i).take(_rowsPerTable).map(row).toList(),
+          ),
         );
       }
     }
+    if (widgets.isNotEmpty) widgets.add(pw.SizedBox(height: 18));
     return widgets;
   }
 
@@ -727,10 +764,55 @@ class _ReportDocument {
     );
   }
 
+  /// Nominal rata kanan yang mengecil kalau kolomnya tidak cukup, supaya tidak pernah terpenggal.
+  pw.Widget _amountCell(int value, {bool bold = false}) {
+    return pw.Padding(
+      padding: const pw.EdgeInsets.symmetric(vertical: 3.5, horizontal: 2),
+      child: pw.Align(
+        alignment: pw.Alignment.topRight,
+        child: pw.FittedBox(
+          fit: pw.BoxFit.scaleDown,
+          alignment: pw.Alignment.centerRight,
+          child: pw.Text(
+            CurrencyFormatter.format(value),
+            style: pw.TextStyle(
+              fontSize: 9,
+              fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Baris kategori tidak membawa id, tapi semua transaksi di dalamnya sekategori.
+  PdfColor _categoryColor(ReportLine line) => _pdfColor(
+        (categorySwatches[line.transactions.first.categoryId] ?? Swatches.neutral).light,
+      );
+
+  List<String> _shares(List<ReportLine> lines) =>
+      percentLabels([for (final line in lines) line.total]);
+
+  /// Jumlah hari pembagi rata-rata, sama dengan [ReportData.averageDailyExpense].
+  int get _averageDays {
+    final period = data.period;
+    final at = data.generatedAt;
+    final today = DateTime(at.year, at.month, at.day);
+    final running = !today.isBefore(period.start) && today.isBefore(period.end);
+    return running ? ReportPeriod(start: period.start, end: today).dayCount : period.dayCount;
+  }
+
   String _transactionTitle(TransactionModel t) {
     final note = _safe(t.note ?? '');
-    return note.isNotEmpty ? note : _safe(t.categoryName ?? 'Tanpa Kategori');
+    return note.isNotEmpty ? _clip(note, 60) : _name(t.categoryName ?? 'Tanpa Kategori');
   }
+
+  String _name(String text) => _clip(_safe(text), 70).ifEmpty('-');
+
+  /// Teks yang dipotong diberi elipsis; paket pdf memotongnya tanpa tanda apa pun.
+  String _clip(String text, int max) => text.runes.length <= max
+      ? text
+      : '${String.fromCharCodes(text.runes.take(max - 1)).trimRight()}…';
 
   /// Membuang karakter yang tidak ada di font (misalnya emoji pada catatan),
   /// yang kalau dibiarkan akan tercetak sebagai kotak kosong.
@@ -739,29 +821,19 @@ class _ReportDocument {
     return String.fromCharCodes(kept).replaceAll(RegExp(r'\s+'), ' ').trim();
   }
 
-  String _percent(double fraction) {
-    final value = fraction * 100;
-    if (value > 0 && value < 1) return '<1%';
-    return '${value.round()}%';
-  }
-
   String _signedAmount(int value) {
     final formatted = CurrencyFormatter.format(value.abs());
     return value < 0 ? '−$formatted' : formatted;
   }
 
+  /// "+12,5%". Tanda hubung hanya untuk "tidak ada pembanding", jadi turun memakai tanda minus.
   String _changeShort(int current, int? previous) {
-    if (previous == null || previous == 0) return 'Baru';
-    final change = ((current - previous) / previous * 100).round();
-    if (change == 0) return 'Tetap';
-    return change > 0 ? '+$change%' : '−${change.abs()}%';
-  }
-
-  String _changeSentence(int current, int previous) {
-    if (previous == 0) return 'Tidak ada data pembanding';
-    final change = ((current - previous) / previous * 100).round();
-    if (change == 0) return 'Sama seperti sebelumnya';
-    return change > 0 ? 'Naik $change%' : 'Turun ${change.abs()}%';
+    final change = data.changeOf(current, previous);
+    return switch (change.direction) {
+      1 => '+${change.label}',
+      -1 => '−${change.label}',
+      _ => change.label,
+    };
   }
 
   String _trendLabel(ReportTrendPoint point) => data.trendIsMonthly
