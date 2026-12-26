@@ -239,7 +239,7 @@ class PillChoice extends StatelessWidget {
     final c = color ?? AppTheme.accent(context);
     final fg = selected
         ? (AppTheme.isDark(context) ? AppTheme.darkBg : Colors.white)
-        : AppTheme.textSecondary(context);
+        : AppTheme.textPrimary(context);
     return Semantics(
       button: true,
       selected: selected,
@@ -335,7 +335,8 @@ class SegmentedTabs<T> extends StatelessWidget {
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
                       onTap: () => onChanged(items[i].value),
-                      child: Padding(
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 44),
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.center,
@@ -349,14 +350,16 @@ class SegmentedTabs<T> extends StatelessWidget {
                               const SizedBox(width: 6),
                             ],
                             Flexible(
-                              child: Text(
-                                items[i].label,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: i == index ? onAccent : AppTheme.textSecondary(context),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  items[i].label,
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: i == index ? onAccent : AppTheme.textSecondary(context),
+                                  ),
                                 ),
                               ),
                             ),

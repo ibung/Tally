@@ -190,6 +190,24 @@ Future<void> historySteps(WidgetTester t) async {
   await shot(t, 'riwayat_kosong');
 }
 
+Future<void> categorySteps(WidgetTester t) async {
+  await scroll(t, -3000);
+  final donut = find.byWidgetPredicate((w) => w is CustomPaint && w.size == const Size(240, 240));
+  await t.tapAt(t.getCenter(donut) + const Offset(97, 0));
+  await shot(t, 'kategori_irisan');
+  await t.tap(find.byTooltip('Lihat grafik batang').hitTestable());
+  await shot(t, 'kategori_batang');
+  await tap(t, 'Kelola Kategori');
+  await shot(t, 'kategori_kelola');
+  await tap(t, 'Tambah');
+  await shot(t, 'kategori_form');
+  await closeSheet(t);
+  await t.tap(find.byIcon(Icons.more_vert_rounded).hitTestable().first);
+  await shot(t, 'kategori_opsi');
+  await tap(t, 'Arsipkan Kategori');
+  await shot(t, 'kategori_konfirmasi_arsip');
+}
+
 Future<void> steps(WidgetTester t) async {
   await shot(t, 'beranda');
   await scroll(t, 500);
@@ -203,6 +221,7 @@ Future<void> steps(WidgetTester t) async {
     await scroll(t, 500);
     await shot(t, '${tab.toLowerCase()}_bawah');
     if (tab == 'Riwayat') await historySteps(t);
+    if (tab == 'Kategori') await categorySteps(t);
   }
 }
 
@@ -221,7 +240,7 @@ void main() {
         SharedPreferences.setMockInitialValues({'theme_mode': dark ? 'dark' : 'light'});
         await seed();
       });
-      final size = small ? const Size(360, 640) : const Size(392, 873);
+      const size = small ? Size(360, 640) : Size(392, 873);
       t.view.physicalSize = size * 2;
       t.view.devicePixelRatio = 2;
       t.view.padding = const FakeViewPadding(top: 60, bottom: 40);
@@ -229,6 +248,8 @@ void main() {
       t.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(t.view.reset);
       addTearDown(t.platformDispatcher.clearAllTestValues);
+      // Bayangan asli; bawaan tes menggantinya dengan garis hitam.
+      debugDisableShadows = false;
       await t.pumpWidget(RepaintBoundary(
         key: _root,
         child: ProviderScope(
@@ -240,8 +261,6 @@ void main() {
       ));
       await t.pump(const Duration(milliseconds: 1100));
       await settle(t);
-      // Bayangan asli; bawaan tes menggantinya dengan garis hitam.
-      debugDisableShadows = false;
       try {
         await steps(t);
       } finally {
