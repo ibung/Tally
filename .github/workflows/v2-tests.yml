@@ -1,0 +1,57 @@
+name: Tes v2
+
+on:
+  push:
+    branches: [v2-wip]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tes:
+    name: ${{ matrix.nama }}
+    runs-on: windows-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - nama: Analisis kode
+            perintah: flutter analyze
+          - nama: Tes utama
+            perintah: flutter test --no-pub --reporter expanded $(ls test/*_test.dart | grep -v audit_)
+          - nama: Tes seluruh aplikasi
+            perintah: flutter test --no-pub --reporter expanded test/blackbox
+          - nama: Hitungan dan sinkron
+            perintah: flutter test --no-pub --reporter expanded test/audit_core_test.dart test/audit_sync_test.dart
+          - nama: Form
+            perintah: flutter test --no-pub --reporter expanded test/audit_forms_test.dart
+          - nama: Layar
+            perintah: flutter test --no-pub --reporter expanded test/audit_screens_test.dart
+          - nama: Foto layar
+            perintah: |
+              flutter test --no-pub tool/shots_test.dart --dart-define=OUT=shots; a=$?
+              flutter test --no-pub tool/shots_test.dart --dart-define=OUT=shots --dart-define=MODE=dark --dart-define=SMALL=true --dart-define=SCALE=1.5
+              exit $a
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 3.41.8
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: ${{ matrix.perintah }}
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.nama == 'Foto layar'
+        with:
+          name: foto-layar
+          path: shots
+          if-no-files-found: warn
