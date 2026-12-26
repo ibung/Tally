@@ -1,7 +1,6 @@
 // Laporan dengan ribuan transaksi: mencetak waktu menghitung dan menyusun PDF. Batas waktunya
 // longgar karena mesin tes jauh berbeda dari HP.
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';

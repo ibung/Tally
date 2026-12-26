@@ -102,13 +102,14 @@ class SyncAccountSheet extends ConsumerWidget {
   }
 
   static Future<void> _signOut(BuildContext context, SyncNotifier notifier, SyncState sync) async {
+    const kept = 'Pencadangan otomatis berhenti di HP ini. Catatanmu tetap ada di HP ini, dan '
+        'cadangan di Google Drive tidak dihapus.';
+    const pending = 'Masih ada perubahan yang belum dicadangkan. Kalau mau menyimpannya ke '
+        'Google Drive, sinkronkan dulu sebelum keluar.';
     final confirmed = await confirmDialog(
       context,
       title: 'Keluar dari akun Google?',
-      message: 'Pencadangan otomatis berhenti di HP ini. Catatanmu tetap ada di HP ini, dan '
-          'cadangan di Google Drive tidak dihapus.'
-          '${sync.hasPending ? '\n\nMasih ada perubahan yang belum dicadangkan. Kalau mau '
-              'menyimpannya ke Google Drive, sinkronkan dulu sebelum keluar.' : ''}',
+      message: sync.hasPending ? '$kept\n\n$pending' : kept,
       confirmLabel: 'Ya, keluar',
     );
     if (confirmed) await notifier.signOut();

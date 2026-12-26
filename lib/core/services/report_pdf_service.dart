@@ -817,8 +817,9 @@ class _ReportDocument {
   /// Membuang karakter yang tidak ada di font (misalnya emoji pada catatan),
   /// yang kalau dibiarkan akan tercetak sebagai kotak kosong.
   String _safe(String text) {
-    final kept = text.runes.where((r) => _glyphs.containsKey(r) || r == 0x20);
-    return String.fromCharCodes(kept).replaceAll(RegExp(r'\s+'), ' ').trim();
+    // Ganti baris menjadi spasi dulu, supaya dua kata tidak menempel.
+    final kept = text.replaceAll(RegExp(r'\s'), ' ').runes.where((r) => _glyphs.containsKey(r) || r == 0x20);
+    return String.fromCharCodes(kept).replaceAll(RegExp(' +'), ' ').trim();
   }
 
   String _signedAmount(int value) {
