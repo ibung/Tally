@@ -118,17 +118,15 @@ class _HistoryFilterSheetState extends ConsumerState<_HistoryFilterSheet> {
   }
 
   List<Widget> _types() => [
-        for (final type in historyTypes)
-          () {
-            final visual = historyTypeVisual(context, type);
-            return _FilterChoice(
-              icon: visual.icon,
-              label: visual.label,
-              color: visual.color,
-              selected: _draft.type == type,
-              onTap: () => _change(_draft.copyWith(type: type, clearType: type == null)),
-            );
-          }(),
+        for (final choice in historyTypeChoices(context))
+          _FilterChoice(
+            icon: choice.icon,
+            label: choice.label,
+            color: choice.color,
+            selected: _draft.type == choice.type,
+            onTap: () =>
+                _change(_draft.copyWith(type: choice.type, clearType: choice.type == null)),
+          ),
       ];
 
   List<Widget> _wallets() {
@@ -156,7 +154,7 @@ class _HistoryFilterSheetState extends ConsumerState<_HistoryFilterSheet> {
   List<Widget> _categorySections() {
     final all = ref.watch(categoriesProvider).valueOrNull ?? const [];
     final type = _draft.type;
-    List<Widget> of(CategoryType type) => [
+    List<Widget> choices(CategoryType type) => [
           for (final archived in [false, true])
             for (final c in all.where((c) => c.type == type && c.isArchived == archived))
               _categoryChoice(c),
@@ -177,12 +175,12 @@ class _HistoryFilterSheetState extends ConsumerState<_HistoryFilterSheet> {
             categoryName: 'Tanpa Kategori',
           )),
         ),
-        if (type == TransactionType.expense) ...of(CategoryType.expense),
-        if (type == TransactionType.income) ...of(CategoryType.income),
+        if (type == TransactionType.expense) ...choices(CategoryType.expense),
+        if (type == TransactionType.income) ...choices(CategoryType.income),
       ]),
       if (type == null) ...[
-        _Section('Kategori pengeluaran', children: of(CategoryType.expense)),
-        _Section('Kategori pemasukan', children: of(CategoryType.income)),
+        _Section('Kategori pengeluaran', children: choices(CategoryType.expense)),
+        _Section('Kategori pemasukan', children: choices(CategoryType.income)),
       ],
     ];
   }

@@ -10,36 +10,30 @@ import 'package:tally/shared/models/transaction_model.dart';
 import 'package:tally/shared/providers/visual_providers.dart';
 import 'package:tally/shared/widgets/ui.dart';
 
-/// Ikon dan warna tiap jenis transaksi, null = semua jenis.
-({String label, IconData? icon, Color? color}) historyTypeVisual(
-  BuildContext context,
-  TransactionType? type,
-) =>
-    switch (type) {
-      null => (label: 'Semua', icon: null, color: null),
-      TransactionType.expense => (
-          label: type!.label,
-          icon: Icons.arrow_upward_rounded,
-          color: AppTheme.expense(context),
-        ),
-      TransactionType.income => (
-          label: type!.label,
-          icon: Icons.arrow_downward_rounded,
-          color: AppTheme.income(context),
-        ),
-      TransactionType.transfer => (
-          label: type!.label,
-          icon: Icons.swap_horiz_rounded,
-          color: AppTheme.transfer(context),
-        ),
-    };
+typedef HistoryTypeChoice = ({TransactionType? type, String label, IconData? icon, Color? color});
 
-const historyTypes = [
-  null,
-  TransactionType.expense,
-  TransactionType.income,
-  TransactionType.transfer,
-];
+/// Pilihan jenis dengan warna maknanya. Jenis null = semua.
+List<HistoryTypeChoice> historyTypeChoices(BuildContext context) => [
+      (type: null, label: 'Semua', icon: null, color: null),
+      (
+        type: TransactionType.expense,
+        label: TransactionType.expense.label,
+        icon: Icons.arrow_upward_rounded,
+        color: AppTheme.expense(context),
+      ),
+      (
+        type: TransactionType.income,
+        label: TransactionType.income.label,
+        icon: Icons.arrow_downward_rounded,
+        color: AppTheme.income(context),
+      ),
+      (
+        type: TransactionType.transfer,
+        label: TransactionType.transfer.label,
+        icon: Icons.swap_horiz_rounded,
+        color: AppTheme.transfer(context),
+      ),
+    ];
 
 /// Dompet dan kategori di arsip tetap bisa disaring, karena transaksinya masih ada di Riwayat.
 String withArchiveLabel(String name, {required bool isArchived}) =>
@@ -68,18 +62,15 @@ class HistoryFilterBar extends ConsumerWidget {
           padding: kScreenPadding,
           child: Row(
             children: [
-              for (final type in historyTypes) ...[
-                if (type != historyTypes.first) const SizedBox(width: 8),
-                () {
-                  final visual = historyTypeVisual(context, type);
-                  return PillChoice(
-                    label: visual.label,
-                    icon: visual.icon,
-                    color: visual.color,
-                    selected: type == selected,
-                    onTap: () => choose(type),
-                  );
-                }(),
+              for (final (i, choice) in historyTypeChoices(context).indexed) ...[
+                if (i > 0) const SizedBox(width: 8),
+                PillChoice(
+                  label: choice.label,
+                  icon: choice.icon,
+                  color: choice.color,
+                  selected: choice.type == selected,
+                  onTap: () => choose(choice.type),
+                ),
               ],
             ],
           ),
@@ -146,10 +137,11 @@ class _ActiveFilters extends ConsumerWidget {
             onPressed: () => set(const HistoryFilterState()),
             style: TextButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 10),
-              textStyle: Theme.of(context).textTheme.labelLarge?.copyWith(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                  ),
+              textStyle: const TextStyle(
+                fontFamily: AppTheme.fontFamily,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
             ),
             icon: const Icon(Icons.restart_alt_rounded, size: 18),
             label: const Text('Reset'),
