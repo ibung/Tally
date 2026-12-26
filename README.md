@@ -48,7 +48,7 @@ Tally adds them up into your **monthly plan**, tracks what you have spent agains
 
 - **Planned vs. spent** for the month, with the remaining amount ("Tabungan/Sisa").
 - **Overspending cover**: if one kuota goes over, the excess is taken from the remaining amount of the others.
-- **End-of-month estimate**: your total balance minus the part of the plan you have not spent yet. That is roughly what you will have left on the last day of the month if you stick to your plan.
+- **End-of-month estimate**: your total balance, plus anything already recorded for later this month, minus the part of the plan you have not spent yet. That is roughly what you will have left on the last day of the month if you stick to your plan.
 
 > Example: you have Rp 3.000.000 on the 1st, rent is Rp 1.200.000 and food is Rp 25.000/day (Rp 775.000 in December). Tally shows an end-of-month estimate of **Rp 1.025.000**, and keeps it up to date as you spend.
 
@@ -68,6 +68,7 @@ Tally adds them up into your **monthly plan**, tracks what you have spent agains
 **History**
 - Full transaction history grouped by day.
 - Search by note, category or wallet; filter by type, wallet, category and date range.
+- Totals of money in and out for whatever you filtered.
 
 **Wallets**
 - Multiple wallets (cash, bank, e-wallet, other) with live balances.
@@ -80,11 +81,12 @@ Tally adds them up into your **monthly plan**, tracks what you have spent agains
 **Categories**
 - Spending or income breakdown as a donut or ranked bar chart.
 - Periods: this month, last month, last 30 days, all time.
+- Every category keeps its own color, on every screen and in the report.
 - Tap a category to see its latest transactions (date, note, amount); open the full list in History with one tap.
 
 **Reports**
-- PDF report for this month, last month, the last 3 months, this year or a custom range.
-- Preview, share or print directly from the app.
+- Summary, trend and category breakdown for this month, last month, the last 3 months, this year or a custom range, compared with the period before it.
+- The same report as a PDF: preview, share or print directly from the app.
 
 **Reminder**
 - Optional daily notification to record your spending, at one to three times you choose (off by default).
@@ -95,7 +97,8 @@ Tally adds them up into your **monthly plan**, tracks what you have spent agains
 - Works fully offline. Without signing in, data stays on your phone.
 
 **Other**
-- Light and dark theme.
+- Light and dark theme, with a color for each section.
+- Layouts adapt to small screens and large text sizes.
 
 ---
 
@@ -138,7 +141,7 @@ lib/
 │   ├── database/      # SQLite schema, migrations, Drive merge
 │   ├── router/        # go_router configuration
 │   ├── services/      # Google auth, Drive sync, PDF report generation
-│   ├── theme/         # Light & dark theme
+│   ├── theme/         # Light & dark theme, section and category colors
 │   └── utils/         # Currency and date formatters
 ├── features/          # One folder per screen, each with presentation/providers/widgets
 │   ├── dashboard/     # Home
@@ -147,6 +150,7 @@ lib/
 │   ├── budgets/       # Kuota
 │   ├── categories/
 │   ├── transactions/  # Transaction form & shared transaction providers
+│   ├── reminders/     # Daily reminder notification
 │   ├── reports/
 │   ├── sync/
 │   └── splash/
@@ -196,8 +200,11 @@ flutter test
 The suite covers:
 
 - **Blackbox tests** (`test/blackbox/`): launch the full app on a fresh SQLite database and use it like a user: navigate all tabs, record a transaction and check it in History and the wallet balance, add a wallet, form validation, theme toggle, reports.
-- **Database tests**: kuota monthly spending and migration of old data against real SQLite (via `sqflite_common_ffi`).
-- **Unit and widget tests** for wallets, transactions, history, kuota, categories, reports, the home screen and multi-device sync merging.
+- **Money rules** (`ledger_test.dart`): balances, corrections, transfers, archived wallets, kuota and the end-of-month estimate, against real SQLite (via `sqflite_common_ffi`).
+- **Upgrade test**: a version 1 database opens with the same balances and kuota.
+- **Sync tests**: several devices against a fake Google Drive, including deletions, conflicts and lost connections.
+- **Layout tests**: screens and forms at 360×640 with enlarged text.
+- **Unit and widget tests** for wallets, transactions, history, kuota, categories, reports and the home screen.
 
 ---
 
