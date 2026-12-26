@@ -202,6 +202,7 @@ Future<void> categorySteps(WidgetTester t) async {
   await tap(t, 'Tambah');
   await shot(t, 'kategori_form');
   await closeSheet(t);
+  if (small) await scroll(t, 350);
   await t.tap(find.byIcon(Icons.more_vert_rounded).hitTestable().first);
   await shot(t, 'kategori_opsi');
   await tap(t, 'Arsipkan Kategori');
